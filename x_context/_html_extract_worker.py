@@ -2,8 +2,9 @@
 
 ``--technical`` (Issue #77 stage 3, thread reference pages only) keeps code
 line breaks/indentation, prefers GitHub-Gist-like file bodies when every
-identified file yielded body text, otherwise main/article text, then body,
-and reports truncation against its own larger text limit.
+file container yielded body text, otherwise the first of main/article text,
+then body, that holds more than identified file names, and reports
+truncation against its own larger text limit.
 Without arguments the original AC-2 extraction is unchanged.
 
 Invoked only by the bounded parent after explicit link capture. This worker
@@ -117,7 +118,8 @@ class _TechnicalHTML(HTMLParser):
     file names and file bodies (``file_runs``). File runs are used only when
     the structural candidate is complete (see ``file_complete``); otherwise
     extraction falls back to main/article, then body, whichever first
-    contains text. Avoiding body loss takes priority over leaving UI out.
+    contains more than identified file names. Avoiding body loss takes
+    priority over leaving UI out.
     """
 
     def __init__(self):
@@ -259,9 +261,12 @@ class _TechnicalHTML(HTMLParser):
                 self.file_units[-1][3].append(run[1])
 
     def file_complete(self) -> bool:
-        """Every identified file has body text and no region state was lost."""
-        units = [unit for unit in self.file_units if unit[0] or unit[1]]
-        return bool(units) and not self.file_lost and all(unit[2] for unit in units)
+        """Every outermost file container has body text and no region state
+        was lost. A container whose name/body regions were not recognized at
+        all counts too: its body would otherwise be silently missing from the
+        structural candidate (PR #82 re-review MAJOR-1)."""
+        return (bool(self.file_units) and not self.file_lost
+                and all(unit[2] for unit in self.file_units))
 
     def file_names(self) -> set:
         return {name for name in (re.sub(r"\s+", " ", "".join(unit[3])).strip()
@@ -302,22 +307,24 @@ def _extract_technical(body: bytes):
     for start in range(0, len(decoded), 1024):
         page.feed(decoded[start:start + 1024])
     page.close()
-    # Gist-like file bodies only when every identified file yielded body text;
-    # a name-only, partial or stack-truncated candidate is not used, and the
-    # unchanged main/article -> body fallback recovers the body (L2 MAJOR-1,
-    # MINOR-1).
-    complete = page.file_complete()
+    # Gist-like file bodies only when every file container yielded body text;
+    # a name-only, partial, unrecognized or stack-truncated candidate is not
+    # used, and the unchanged main/article -> body fallback recovers the body
+    # (L2 MAJOR-1, MINOR-1). Each candidate is judged before it is adopted:
+    # an empty one, or one holding nothing but identified file names, is
+    # skipped so the next candidate is still evaluated (re-review MAJOR-1).
+    # A complete structural candidate already has body text in every file,
+    # so only the names check is skipped for it.
+    names = page.file_names()
+    candidates = ([(page.file_runs, True)] if page.file_complete() else []) + [
+        (page.main_runs, False), (page.body_runs, False)]
     text = ""
-    for runs in ([page.file_runs] if complete else []) + [page.main_runs, page.body_runs]:
-        text = _layout(runs)
-        if text.strip():
+    for runs, structural in candidates:
+        laid_out = _layout(runs)
+        lines = {line.strip() for line in laid_out.split("\n") if line.strip()}
+        if lines and (structural or not (names and lines <= names)):
+            text = laid_out
             break
-    if not complete and text.strip():
-        # A fallback holding nothing but file names is no captured body.
-        lines = {line.strip() for line in text.split("\n") if line.strip()}
-        names = page.file_names()
-        if names and lines <= names:
-            text = ""
     if not text.strip():
         excerpt, truncated = None, False
     else:
