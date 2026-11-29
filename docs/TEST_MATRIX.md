@@ -419,5 +419,34 @@ m-2 observed final URL shown for `http_error`.
 L2 delta re-review 6096632061 adds 3 tests (29 total): leading, inner and
 trailing blank `pre` lines with tab indentation; leading, inner and trailing
 empty Gist code cells; saved excerpt equal to the Markdown fence content; and
-4095/4096/4097-character inputs with leading blank lines for the excerpt and
-`excerpt_truncated`.
+boundary inputs with leading blank lines for the excerpt and
+`excerpt_truncated`. *Historical record (PR #81):* those boundaries were then
+4095/4096/4097 characters. **Current contract:** the technical (thread-page)
+path saves up to 65,536 characters, and the same M1r test now checks
+65,535/65,536/65,537 characters (legacy `page capture` keeps 4096).
+
+Capture-quality topic (`tests/test_reference_capture_quality.py`, 17 tests in
+the first round, 25 after the PR #82 L2 remediation, 28 after the re-review remediation,
+SPEC-0009 Q-1..Q-4): Gist-like file names/bodies in document order without
+page UI, line numbers or comments, UI words inside bodies kept, `main`/body
+fallbacks and `no_extractable_text`; 20,000-character mixed text saved to its
+end marker, 65,535/65,536/65,537 boundaries, worst-case JSON escaping within
+the worker/parent bound, worker/parent constant equality, near-16-MiB store
+failing closed with unchanged bytes, legacy 4096 limits; default 4096-character
+view vs `--full-page-text` from one record with unchanged store hash, option
+scope errors, capture truncation vs display shortening, 262,144-character
+total excerpt budget for the full view (remaining 0 / 1,000 / 5,536, seven
+maximal pages, no budget use by empty or `stale_reference` pages, source and
+state kept on every page), unchanged thread section, 256 KiB without `--post-id`;
+stage-3 record compatibility and technical-limit rejection. The stage-3
+truncation tests (AC2_04, M1r boundary) now use the technical limit and also
+check the full view. PR #82 L2 remediation adds Gist candidate completeness
+via CLI save: name-only single file and partially recognized two-file pages
+fall back with every body saved, a fully recognized two-file page stays
+structural, a name-only page is `no_extractable_text`, a region dropped by 257
+nested elements falls back with HEAD and TAIL, and 512 KiB nesting inside a
+file body stays within the deadline. The re-review remediation adds CLI-save
+cases for a complete file next to an unrecognized `file` container (both
+bodies saved) and a name-only `main` with the body outside it (body saved),
+plus a six-shape × two-placement candidate-adoption combination test.
+Real Gist re-capture (Q-6) is NOT_RUN.
