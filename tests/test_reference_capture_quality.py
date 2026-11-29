@@ -11,6 +11,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import time
 import unittest
 from unittest.mock import patch
 
@@ -143,6 +144,70 @@ class ReferenceCaptureQualityTests(stage3.ThreadPageCaptureTests):
         out, record = self.capture(b"<html><body><div class='file'></div></body></html>")
         self.assertEqual((record["state"], record["excerpt"]), ("no_extractable_text", None))
 
+    # ---- Q-1 partial recognition (L2 review MAJOR-1 / MINOR-1) ----------
+    def test_Q1_04_single_file_name_without_recognized_body_falls_back(self):
+        page = (b"<html><body><main><div class='file'><div class='file-header'>"
+                b"<strong class='gist-blob-name'>a.py</strong></div>"
+                b"<section class='unknown-body'><pre>BODY_A</pre></section>"
+                b"</div></main></body></html>")
+        out, record = self.capture(page)
+        self.assertEqual(record["state"], "captured")
+        self.assertEqual(record["excerpt"], "a.py\nBODY_A")
+        self.assertFalse(record["excerpt_truncated"])
+
+    def test_Q1_05_partially_recognized_multi_file_falls_back(self):
+        page = (b"<html><body><main>"
+                b"<div class='file'><strong class='gist-blob-name'>a.py</strong>"
+                b"<div class='blob-wrapper'><pre>BODY_A</pre></div></div>"
+                b"<div class='file'><strong class='gist-blob-name'>b.py</strong>"
+                b"<section class='unknown-body'><pre>BODY_B</pre></section></div>"
+                b"</main></body></html>")
+        out, record = self.capture(page)
+        self.assertEqual(record["state"], "captured")
+        self.assertEqual(record["excerpt"], "a.py\nBODY_A\nb.py\nBODY_B")
+        self.assertFalse(record["excerpt_truncated"])
+
+    def test_Q1_06_fully_recognized_multi_file_keeps_structural_extraction(self):
+        page = ("<html><body><main>" + _UI
+                + "<div class='file'><strong class='gist-blob-name'>a.py</strong>"
+                  "<div class='blob-wrapper'><pre>BODY_A</pre></div></div>"
+                  "<div class='file'><strong class='gist-blob-name'>b.py</strong>"
+                  "<div class='blob-wrapper'><pre>BODY_B</pre></div></div>"
+                  "</main></body></html>").encode("utf-8")
+        out, record = self.capture(page)
+        self.assertEqual(record["excerpt"], "a.py\nBODY_A\nb.py\nBODY_B")
+        self.assertNotIn("Download ZIP", record["excerpt"])
+
+    def test_Q1_07_file_name_only_page_is_not_a_captured_body(self):
+        page = (b"<html><body><div class='file'><strong class='gist-blob-name'>a.py</strong>"
+                b"</div></body></html>")
+        out, record = self.capture(page)
+        self.assertEqual((record["state"], record["excerpt"]), ("no_extractable_text", None))
+        self.assertEqual((out["state"], out["excerpt_truncated"]), ("no_extractable_text", False))
+
+    def test_Q1_08_region_lost_to_stack_bound_falls_back_with_head_and_tail(self):
+        page = (b"<html><body><main><div class='file'><strong class='gist-blob-name'>a.py</strong>"
+                b"<div class='blob-wrapper'><pre>HEAD\n" + b"<span>" * 257 + b"TAIL"
+                + b"</span>" * 257 + b"</pre></div></div></main></body></html>")
+        out, record = self.capture(page)
+        self.assertEqual(record["state"], "captured")
+        self.assertIn("HEAD", record["excerpt"])
+        self.assertIn("TAIL", record["excerpt"])
+
+    def test_Q1_09_adversarial_deep_nesting_in_file_region_stays_bounded(self):
+        prefix = (b"<html><body><main><div class='file'><strong class='gist-blob-name'>a.py</strong>"
+                  b"<div class='blob-wrapper'><pre>HEAD\n")
+        tail = b"TAIL</pre></div></div></main></body></html>"
+        depth = (page_capture.MAX_HTML_BYTES - len(prefix) - len(tail)) // len(b"<span>")
+        page = prefix + b"<span>" * depth + tail
+        self.assertLessEqual(len(page), page_capture.MAX_HTML_BYTES)
+        started = time.monotonic()
+        title, description, excerpt, truncated = page_capture._extract_html(page, technical=True)
+        elapsed = time.monotonic() - started
+        self.assertIn("HEAD", excerpt)
+        self.assertIn("TAIL", excerpt)
+        self.assertLess(elapsed, page_capture.TIMEOUT_SECONDS)
+
     # ---- Q-2 storage volume ----------------------------------------------
     def test_Q2_01_long_mixed_text_is_saved_to_end_marker_and_reread(self):
         text = _long_text(20000)
@@ -257,24 +322,74 @@ class ReferenceCaptureQualityTests(stage3.ThreadPageCaptureTests):
         self.assertIn(f"Excerpt display: complete (all {TECH_MAX} saved characters)", full)
         self.assertEqual(literal_fields(full)[EXCERPT_LABEL], saved)
 
-    def test_Q3_04_full_view_total_is_bounded_across_pages(self):
-        saved = "w" * TECH_MAX
-        count = BUDGET // TECH_MAX + 3
-        self.write_records([_record(i, saved) for i in range(count)])
+    def full_excerpt_lengths(self, records, *, stale=()):
+        """Write records, render --full-page-text, return shown length per page.
+
+        A page whose text was not shown at all (budget used) counts as 0; a
+        page without saved text or with a stale reference counts as None.
+        """
+        self.write_records(records)
+        if stale:
+            record = self._thread()
+            for index in stale:
+                record["thread_posts"][1]["urls"][index] = {
+                    "expanded_url": f"https://example.org/moved{index}"}
+            self.write_threads({"100": record})
         rc, full, err = self.context("--post-id", "100", "--full-page-text")
         self.assertEqual((rc, err), (0, ""))
         section = full.split("### Saved thread reference pages", 1)[1]
-        excerpts = [content for label, content, _ in stage3._fences(section)
-                    if label == EXCERPT_LABEL + ":"]
-        self.assertEqual(len(excerpts), count)
-        lengths = [len(text) for text in excerpts]
+        pages = section.split("\n#### Thread page: ")[1:]
+        self.assertEqual(len(pages), len(records))
+        lengths = []
+        for page in pages:
+            fenced = [content for label, content, _ in stage3._fences(page)
+                      if label == EXCERPT_LABEL + ":"]
+            if fenced:
+                lengths.append(len(fenced[0]))
+            elif "Excerpt display: shortened (shown 0 of" in page:
+                self.assertIn(EXCERPT_LABEL + ":\nnot_shown", page)
+                lengths.append(0)
+            else:
+                lengths.append(None)
+            # Source and state stay visible for every page.
+            self.assertIn("Source Post URL (ID-derived, not live-verified)", page)
+            self.assertIn("Page capture state: ", page)
+        self.assertLessEqual(sum(n for n in lengths if n), BUDGET)
+        return full, lengths
+
+    def test_Q3_04_full_view_total_is_bounded_across_pages(self):
+        # Remaining budget 0: four maximum-length pages use it all; later
+        # pages show source/state/omission but no saved text.
+        count = BUDGET // TECH_MAX + 3
+        full, lengths = self.full_excerpt_lengths([_record(i, "w" * TECH_MAX) for i in range(count)])
         complete = BUDGET // TECH_MAX
-        # Full pages until the budget is used, then the default amount per page.
-        self.assertEqual(lengths, [TECH_MAX] * complete + [DISPLAY] * (count - complete))
-        self.assertLessEqual(sum(lengths), BUDGET + DISPLAY * count)
+        self.assertEqual(lengths, [TECH_MAX] * complete + [0] * (count - complete))
+        self.assertEqual(sum(lengths), BUDGET)
         self.assertEqual(full.count("Excerpt display: complete"), complete)
         self.assertEqual(full.count(f"full-text display budget of {BUDGET} characters used"),
                          count - complete)
+        self.assertEqual(full.count("Excerpt truncated: false"), count)
+
+    def test_Q3_07_remaining_budget_1000_and_5536(self):
+        for fourth, remaining in ((TECH_MAX - 1000, 1000), (60000, 5536)):
+            with self.subTest(remaining=remaining):
+                sizes = [TECH_MAX, TECH_MAX, TECH_MAX, fourth, TECH_MAX, TECH_MAX]
+                self.assertEqual(BUDGET - sum(sizes[:4]), remaining)
+                full, lengths = self.full_excerpt_lengths(
+                    [_record(i, "w" * n) for i, n in enumerate(sizes)])
+                self.assertEqual(lengths, sizes[:4] + [remaining, 0])
+                self.assertEqual(sum(lengths), BUDGET)
+                self.assertIn(f"Excerpt display: shortened (shown {remaining} of {TECH_MAX} saved "
+                              "characters; display only, the saved text continues; "
+                              f"full-text display budget of {BUDGET} characters used)", full)
+
+    def test_Q3_08_pages_without_text_and_stale_references_use_no_budget(self):
+        empty = dict(_record(1, "x"), state="no_extractable_text", excerpt=None, title=None)
+        records = ([_record(0, "w" * TECH_MAX), empty, _record(2, "w" * TECH_MAX)]
+                   + [_record(i, "w" * TECH_MAX) for i in (3, 4, 5)])
+        full, lengths = self.full_excerpt_lengths(records, stale=(2,))
+        self.assertEqual(lengths, [TECH_MAX, None, None, TECH_MAX, TECH_MAX, TECH_MAX])
+        self.assertEqual(full.count("Page capture state: stale_reference"), 1)
 
     def test_Q3_05_thread_section_and_short_records_unchanged(self):
         self.capture(_pre_page("short body"))
