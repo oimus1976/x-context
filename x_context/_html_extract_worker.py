@@ -1,8 +1,9 @@
 """Private one-page HTML extraction subprocess; no imports from the product.
 
 ``--technical`` (Issue #77 stage 3, thread reference pages only) keeps code
-line breaks/indentation, prefers GitHub-Gist-like file bodies, then
-main/article text, and reports truncation against its own larger text limit.
+line breaks/indentation, prefers GitHub-Gist-like file bodies when every
+identified file yielded body text, otherwise main/article text, then body,
+and reports truncation against its own larger text limit.
 Without arguments the original AC-2 extraction is unchanged.
 
 Invoked only by the bounded parent after explicit link capture. This worker
@@ -113,8 +114,10 @@ class _TechnicalHTML(HTMLParser):
 
     Text is collected as (preformatted, text) runs separated by block breaks
     (None): for the whole body, for main/article subtrees, and for Gist-like
-    file names and file bodies (``file_runs``); extraction prefers file runs,
-    then main/article, then body, whichever first contains text.
+    file names and file bodies (``file_runs``). File runs are used only when
+    the structural candidate is complete (see ``file_complete``); otherwise
+    extraction falls back to main/article, then body, whichever first
+    contains text. Avoiding body loss takes priority over leaving UI out.
     """
 
     def __init__(self):
@@ -130,6 +133,12 @@ class _TechnicalHTML(HTMLParser):
         self.body_runs = []
         self.main_runs = []
         self.file_runs = []
+        # One entry per outermost ``file`` container: [name region seen,
+        # body region seen, body text seen, name text parts] (L2 MAJOR-1).
+        self.file_units = []
+        # Set when the stack bound drops a file container or region entry, so
+        # region state is no longer reliable (L2 MINOR-1).
+        self.file_lost = False
         # Per-index counts of true flags on pre_stack, kept in step with every
         # push/pop/trim so that a flag lookup is O(1) even at the 256-entry
         # stack bound (adversarial nesting stays within the shared deadline).
@@ -178,6 +187,13 @@ class _TechnicalHTML(HTMLParser):
             in_region = self._in_file_region()
             own_name = in_file and not in_region and _FILE_NAME_CLASS in classes
             own_body = in_file and not in_region and bool(classes & _FILE_BODY_CLASSES)
+            own_file = _FILE_CLASS in classes
+            if own_file and not in_file:
+                self.file_units.append([False, False, False, []])
+            if own_name:
+                self.file_units[-1][0] = True
+            if own_body:
+                self.file_units[-1][1] = True
             if (own_name or own_body) and self.file_runs and self.file_runs[-1] is not None:
                 # Each file name/body starts on its own line, in document order.
                 self.file_runs.append(None)
@@ -185,11 +201,15 @@ class _TechnicalHTML(HTMLParser):
             # body, line-number cell, file container): an empty code cell/pre
             # still stands for one (blank) source line.
             entry = (tag, own_pre, self.data_count, own_name, own_body,
-                     bool(classes & _LINE_NUMBER_CLASSES), _FILE_CLASS in classes)
+                     bool(classes & _LINE_NUMBER_CLASSES), own_file)
             self.pre_stack.append(entry)
             self._count((entry,), 1)
-            # Bound the open-element stack for malformed input.
-            self._count(self.pre_stack[:-256], -1)
+            # Bound the open-element stack for malformed input. At most one
+            # entry is dropped per start tag, so this stays O(1).
+            dropped = self.pre_stack[:-256]
+            if any(e[3] or e[4] or e[6] for e in dropped):
+                self.file_lost = True
+            self._count(dropped, -1)
             del self.pre_stack[:-256]
 
     def handle_endtag(self, tag):
@@ -233,6 +253,19 @@ class _TechnicalHTML(HTMLParser):
             self.main_runs.append(run)
         if self._in_file_region() and not self._flag(5):
             self.file_runs.append(run)
+            if self._flag(4) and run[1].strip():
+                self.file_units[-1][2] = True
+            elif self._flag(3) and not self._flag(4):
+                self.file_units[-1][3].append(run[1])
+
+    def file_complete(self) -> bool:
+        """Every identified file has body text and no region state was lost."""
+        units = [unit for unit in self.file_units if unit[0] or unit[1]]
+        return bool(units) and not self.file_lost and all(unit[2] for unit in units)
+
+    def file_names(self) -> set:
+        return {name for name in (re.sub(r"\s+", " ", "".join(unit[3])).strip()
+                                  for unit in self.file_units) if name}
 
 
 def _layout(runs) -> str:
@@ -269,13 +302,22 @@ def _extract_technical(body: bytes):
     for start in range(0, len(decoded), 1024):
         page.feed(decoded[start:start + 1024])
     page.close()
-    # Gist-like file bodies first; otherwise the unchanged main/article -> body
-    # fallback (also when a file region exists but holds no text).
+    # Gist-like file bodies only when every identified file yielded body text;
+    # a name-only, partial or stack-truncated candidate is not used, and the
+    # unchanged main/article -> body fallback recovers the body (L2 MAJOR-1,
+    # MINOR-1).
+    complete = page.file_complete()
     text = ""
-    for runs in (page.file_runs, page.main_runs, page.body_runs):
+    for runs in ([page.file_runs] if complete else []) + [page.main_runs, page.body_runs]:
         text = _layout(runs)
         if text.strip():
             break
+    if not complete and text.strip():
+        # A fallback holding nothing but file names is no captured body.
+        lines = {line.strip() for line in text.split("\n") if line.strip()}
+        names = page.file_names()
+        if names and lines <= names:
+            text = ""
     if not text.strip():
         excerpt, truncated = None, False
     else:

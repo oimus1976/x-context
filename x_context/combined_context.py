@@ -211,8 +211,13 @@ def _literal(lines: list[str], label: str, value: str | None) -> None:
 # The default view shows at most THREAD_PAGE_DISPLAY_CHARS of each saved
 # excerpt (the former saved limit, so default output stays as large as before).
 # ``--full-page-text`` (one explicit bookmark) shows saved excerpts in full,
-# page by page, until FULL_PAGE_TEXT_BUDGET_CHARS characters have been shown;
-# later pages still get the default amount. Shortening is display-only and is
+# page by page, while FULL_PAGE_TEXT_BUDGET_CHARS is the upper bound on the
+# total number of saved-excerpt characters shown across all pages: a page gets
+# at most the remaining budget, and once it is used later pages show source,
+# state and the display-shortening line but no saved text (L2 MAJOR-2). Pages
+# without saved text and stale references use no budget. This counts excerpt
+# characters only; the stdout byte bound (fences, escaping, labels) is the
+# separate _thread_pages_section_limit check. Shortening is display-only and is
 # stated on its own line, apart from the capture-time "Excerpt truncated".
 THREAD_PAGE_DISPLAY_CHARS = 4096
 FULL_PAGE_TEXT_BUDGET_CHARS = 262144
@@ -249,11 +254,12 @@ def _render_thread_pages(lines: list[str], records: list[dict], thread: dict | N
         excerpt = record["excerpt"]
         if excerpt is not None:
             saved = len(excerpt)
-            limit = (max(THREAD_PAGE_DISPLAY_CHARS, budget) if full_text
-                     else THREAD_PAGE_DISPLAY_CHARS)
+            # Full view: never more than the remaining total budget (L2
+            # MAJOR-2); no per-page minimum.
+            limit = budget if full_text else THREAD_PAGE_DISPLAY_CHARS
             excerpt = excerpt[:limit]
             if full_text:
-                budget = max(0, budget - len(excerpt))
+                budget -= len(excerpt)
             if len(excerpt) < saved:
                 how = (f"full-text display budget of {FULL_PAGE_TEXT_BUDGET_CHARS} characters used"
                        if full_text else
@@ -269,7 +275,12 @@ def _render_thread_pages(lines: list[str], records: list[dict], thread: dict | N
                  record["final_url"])
         _literal(lines, "Page title (untrusted website content)", record["title"])
         _literal(lines, "Page description (untrusted website content)", record["description"])
-        _literal(lines, "Page text excerpt (untrusted website quotation; layout preserved)", excerpt)
+        if excerpt == "" and record["excerpt"]:
+            # Budget used up: source, state and the shortened line above stay.
+            lines.extend(["Page text excerpt (untrusted website quotation; layout preserved):",
+                          "not_shown (full-text display budget used)"])
+        else:
+            _literal(lines, "Page text excerpt (untrusted website quotation; layout preserved)", excerpt)
 
 
 def render(

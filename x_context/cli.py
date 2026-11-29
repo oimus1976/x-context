@@ -104,7 +104,8 @@ def _build_parser() -> argparse.ArgumentParser:
                                 help="only with --include-saved-details: render one saved bookmark by Post ID")
     context_parser.add_argument("--full-page-text", action="store_true",
                                 help="only with --include-saved-details --post-id: show saved thread "
-                                     "page text in full (offline, read-only, bounded total)")
+                                     "page text in full (offline, read-only); at most 262144 excerpt "
+                                     "characters in total across pages, then source and state only")
     auth_parser = subparsers.add_parser("auth", add_help=True, allow_abbrev=False)
     auth_subparsers = auth_parser.add_subparsers(dest="auth_command", required=True)
     auth_subparsers.add_parser("login", add_help=True, allow_abbrev=False)
