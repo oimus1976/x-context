@@ -1,6 +1,42 @@
 # Project Status
 
-## Current: Issue #77 — reference page capture quality (2026-11-28, Draft)
+## Current: Issue #83 — Windows `context` output as UTF-8 (2026-11-30, Draft)
+
+Working branch: `issue-83-windows-context-utf8`, based on GitHub `main`
+`048c144aca93ce22472d8c96491b557998bd82f3` (PR #82 merged). Requirement and
+AC: Issue #83; contract in `docs/specs/0010-context-stdout-encoding.md`. Risk
+facets: `PRIVATE_DATA`, `PLATFORM_DEPENDENT`; project default `HIGH_IMPACT`
+kept. Motivation: the first owner-side AI-use trial after Q-6 found that a
+piped/redirected `context` stdout on Japanese Windows used cp932 and failed on
+the header's em dash for every view (traceback, exit 1); a UTF-8 workaround
+still produced CRLF, and Windows PowerShell 5.1's own pipeline re-decodes
+native output with the console encoding. Change (`cli.py` only): without an
+injected `stdout`, a successful `context` view is written to the binary layer
+of `sys.stdout` as UTF-8, no BOM, LF only; injected streams, text-only
+`sys.stdout` replacements, renderers, stores and other commands are unchanged;
+output failures end with `error_category: output_error` and exit 2, and a failed
+descriptor is pointed at the null device so exit-time flushing does not
+re-raise. README gives `cmd /c "… > file"` as the PowerShell 5.1 procedure.
+Evidence: RED at `048c144` — 9 of 12 new test methods failed (15 subtest
+failures, 7 errors; the 3 AC-5 guards pass before and after), GREEN 12/12;
+100 related tests OK; Windows full suite 605 tests OK (skipped 1); `verify_repo` PASS;
+`git diff --check` PASS. AC-8 (owner device, Windows PowerShell 5.1, console
+forced to cp932, synthetic store): direct console display exit 0 with all
+test characters shown; the README `cmd /c` procedure produced bytes identical
+to the expected UTF-8/LF output; a PowerShell pipeline under cp932 still
+garbles (documented, not the standard procedure).
+Exact-head CI and the independent L2 review are pending; Ready and merge are
+human-final. No real data, X API, network or AI transfer was used.
+
+## Historical: Issue #77 — reference page capture quality (merged PR #82)
+
+Merged 2026-11-29 (`048c144`, PR head `d64d7a5`). Real Gist re-capture Q-6 PASS
+with comparison-range constraints (PR #82 comment 7262426040: 4,096 → 41,583
+saved characters, page UI 1,203 → 0, rendered body complete against the real
+DOM; raw Markdown and other sites not verified). Post-merge LOCAL CLOSEOUT
+PASS; SAFE CLEANUP plan-only BLOCKED by unrelated legacy worktrees (Git
+dubious ownership), deferred as maintenance (Issue #77 comment 7262589859).
+The Draft text below is kept as history.
 
 Working branch: `issue-77-reference-capture-quality`, based on GitHub `main`
 `8bd7505249203eded1f04b1c6f8a4b58eccffd9f` (PR #81 merged). Design and AC:
