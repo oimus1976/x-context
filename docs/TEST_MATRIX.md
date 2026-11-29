@@ -426,7 +426,7 @@ path saves up to 65,536 characters, and the same M1r test now checks
 65,535/65,536/65,537 characters (legacy `page capture` keeps 4096).
 
 Capture-quality topic (`tests/test_reference_capture_quality.py`, 17 tests in
-the first round, 25 after the PR #82 L2 remediation,
+the first round, 25 after the PR #82 L2 remediation, 28 after the re-review remediation,
 SPEC-0009 Q-1..Q-4): Gist-like file names/bodies in document order without
 page UI, line numbers or comments, UI words inside bodies kept, `main`/body
 fallbacks and `no_extractable_text`; 20,000-character mixed text saved to its
@@ -445,4 +445,8 @@ via CLI save: name-only single file and partially recognized two-file pages
 fall back with every body saved, a fully recognized two-file page stays
 structural, a name-only page is `no_extractable_text`, a region dropped by 257
 nested elements falls back with HEAD and TAIL, and 512 KiB nesting inside a
-file body stays within the deadline. Real Gist re-capture (Q-6) is NOT_RUN.
+file body stays within the deadline. The re-review remediation adds CLI-save
+cases for a complete file next to an unrecognized `file` container (both
+bodies saved) and a name-only `main` with the body outside it (body saved),
+plus a six-shape × two-placement candidate-adoption combination test.
+Real Gist re-capture (Q-6) is NOT_RUN.

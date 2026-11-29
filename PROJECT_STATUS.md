@@ -14,7 +14,7 @@ body; 512 KiB was not binding. Changes, technical (thread-page) path only:
 (1) the worker prefers Gist-like file names and bodies (`file` →
 `gist-blob-name`, `blob-wrapper`/`markdown-body`), excludes line-number cells,
 keeps code layout, and falls back to `main`/`article` → body unless every
-identified file yielded body text and no region was dropped by the stack bound
+file container yielded body text and no region was dropped by the stack bound
 (class names are a hypothesis; the real DOM was not compared); (2) saved-text limit 4096 →
 65,536 characters, worker output bound 32,768 → 402,496 bytes (6 JSON bytes
 per character), same v1 sidecar and fields, 16 MiB store and atomic replace
@@ -36,8 +36,14 @@ independent L2 review (PR #82 comment 7239419089) was CHANGES_REQUIRED
 kept 4096 characters per page beyond the 262,144 budget, a region lost to the
 stack bound dropped text, and TEST_MATRIX kept the old boundary. Remediation:
 complete-candidate rule with fallback, remaining-budget display, docs; RED
-7 of 9 new/rewritten tests at `fc99ab0`, then GREEN. Exact-head CI and
-independent L2 re-review of the remediated head are pending; Q-6 (re-capture of the real Gist), real sites, owner data,
+7 of 9 new/rewritten tests at `fc99ab0`, then GREEN. The independent L2
+re-review (PR #82 comment 7255020921) kept MAJOR-1 open (an unrecognized
+`file` container was left out of the completeness check; a name-only `main`
+was adopted before the body candidate); the other findings were resolved.
+Re-review remediation: every outermost `file` container counts for
+completeness and each candidate is judged before adoption; RED 3 of 3 new
+tests at `0d7b75a`, then GREEN. Exact-head CI and independent L2 re-review of
+the remediated head are pending; Q-6 (re-capture of the real Gist), real sites, owner data,
 Ready and merge are NOT_RUN and need separate approval.
 
 ## Historical: Issue #77 stage 3 — one saved thread reference page (merged PR #81)

@@ -103,14 +103,18 @@ text length was not observed and is not inferred from the HTML size.
   text, so the same words inside a file body stay. Code layout rules (blank
   lines, tabs, indentation, empty code cells) are unchanged. **The structural
   candidate is used only when it is complete** (PR #82 L2 review MAJOR-1 /
-  MINOR-1): every identified file (an outermost `file` container with a name
-  or body region) yielded non-blank body text, and the bounded element stack
-  did not drop a `file` container or region entry. A name-only file, a
-  partially recognized multi-file page or a region lost to the stack bound is
-  not used; the unchanged `main`/`article` → body fallback then recovers the
-  body text (UI words may come back; avoiding body loss takes priority). If
-  that fallback holds nothing but the identified file names, the result is
-  `no_extractable_text`, not a captured body. The same fallback applies when
+  MINOR-1; re-review MAJOR-1): every outermost `file` container, including
+  one whose name and body regions were not recognized at all, yielded
+  non-blank body text, and the bounded element stack did not drop a `file`
+  container or region entry. A name-only file, a partially recognized or
+  unrecognized file next to complete ones, or a region lost to the stack bound
+  is not used; the unchanged `main`/`article` → body fallback then recovers
+  the body text (UI words may come back; avoiding body loss takes priority).
+  Each fallback candidate is judged before it is adopted: an empty candidate,
+  or one holding nothing but the identified file names, is skipped and the
+  next candidate (`main`/`article`, then body) is evaluated. If no candidate
+  holds more than file names, the result is `no_extractable_text`, not a
+  captured body. The order of candidates for ordinary pages is unchanged. The same fallback applies when
   no file region holds text; a `markdown-body` outside a `file` container is
   not a file region. **These
   class names are a hypothesis from public GitHub markup; the real Gist DOM was
@@ -220,6 +224,13 @@ Capture-quality topic (`tests/test_reference_capture_quality.py`, synthetic):
   page holding only a file name is `no_extractable_text`; a region whose
   entries are dropped by 257 nested elements falls back with HEAD and TAIL;
   a 512 KiB nesting input inside a file body stays within the 8 s deadline.
+  Re-review remediation (CLI save): a complete file next to a `file`
+  container with neither region recognized saves both bodies; a `main`
+  holding only a file name inside a `file` whose body lies outside `main`
+  moves on to the body candidate and saves the body; a combination test over
+  six file shapes × two placements checks that no present body is dropped,
+  that two complete files stay structural, and that no names-only text is
+  saved.
 - **Q-2 storage:** a 20,000-character ASCII/Japanese/code text is saved to its
   end marker and re-read; 65,535 / 65,536 / 65,537 boundaries; worst-case JSON
   escaping (control characters in title, description and excerpt) fits the
@@ -256,6 +267,11 @@ Capture-quality topic (`tests/test_reference_capture_quality.py`, synthetic):
   bodies, TAIL lost behind the stack bound, 274,432 / 269,336 excerpt
   characters shown), 2 passed as guards of unchanged behaviour (fully
   recognized multi-file extraction; no budget use by empty/stale pages).
+  PR #82 L2 re-review remediation: the 3 new tests were run against the
+  unchanged product code at `0d7b75a` (RED commit `7880ba4`): all 3 failed
+  (the unrecognized container's body missing from a `captured` excerpt;
+  `no_extractable_text` for a name-only `main` with the body outside it;
+  15 of 61 combinations), then GREEN after the fix.
 - **Q-6 real use (separate approval; NOT_RUN):** re-capturing the same Gist URL
   to measure UI removal, saved volume, structure and default/full views needs
   new owner approval; no real data or URL goes into PR/CI.
