@@ -101,16 +101,29 @@ text length was not observed and is not inferred from the HTML size.
   (Embed/Share/Clone/Download/Star, navigation), file actions and comments are
   outside these regions and so are not collected; no UI word is deleted from
   text, so the same words inside a file body stay. Code layout rules (blank
-  lines, tabs, indentation, empty code cells) are unchanged. When no file
-  region holds text, the unchanged `main`/`article` → body fallback applies; a
-  `markdown-body` outside a `file` container is not a file region. **These
+  lines, tabs, indentation, empty code cells) are unchanged. **The structural
+  candidate is used only when it is complete** (PR #82 L2 review MAJOR-1 /
+  MINOR-1): every identified file (an outermost `file` container with a name
+  or body region) yielded non-blank body text, and the bounded element stack
+  did not drop a `file` container or region entry. A name-only file, a
+  partially recognized multi-file page or a region lost to the stack bound is
+  not used; the unchanged `main`/`article` → body fallback then recovers the
+  body text (UI words may come back; avoiding body loss takes priority). If
+  that fallback holds nothing but the identified file names, the result is
+  `no_extractable_text`, not a captured body. The same fallback applies when
+  no file region holds text; a `markdown-body` outside a `file` container is
+  not a file region. **These
   class names are a hypothesis from public GitHub markup; the real Gist DOM was
   not re-fetched or compared.** Rendered Markdown stays rendered text
   (paragraphs are one line); the raw Markdown source is not reconstructed and
   no extra raw GET is made. Region flags are counted on push/pop of the
   bounded (256) element stack, so lookups are O(1); a 512 KiB adversarial
   nesting input took about 1.0–1.5 s in the worker locally (main `8bd7505`:
-  about 1.9–2.2 s), well within the shared 8 s deadline.
+  about 1.9–2.2 s), well within the shared 8 s deadline. The stack bound is
+  kept (no unbounded state); dropping a region entry only marks the
+  candidate incomplete. A 512 KiB nesting input inside a file body took about
+  0.91–0.99 s before and 0.92–1.07 s after the L2 remediation (local, 3 runs
+  each), and both HEAD and TAIL are now extracted.
 - **Saved-text limit.** Technical path: `TECHNICAL_MAX_PAGE_TEXT` = 65,536
   characters (legacy path keeps 4096). Worker output bound
   `TECHNICAL_MAX_WORKER_BYTES` = 6 × (512 + 1024 + 65,536) + 64 = 402,496
@@ -141,13 +154,25 @@ text length was not observed and is not inferred from the HTML size.
   (no new line).
 - **Explicit long view.** `context --include-saved-details --post-id <id>
   --full-page-text` (one explicit bookmark only; otherwise `invalid_input`,
-  exit 2) shows saved excerpts in full, page by page, until
-  `FULL_PAGE_TEXT_BUDGET_CHARS` = 262,144 characters (4 maximal pages) have
-  been shown; later pages get the default 4096 characters with a `shortened …
-  full-text display budget of 262144 characters used` line. The total shown is
-  at most 262,144 + 4096 × pages characters and every page shows at least the
-  default amount. Each page states `Excerpt display: complete (all M saved
-  characters)` or `shortened`. It is offline, read-only and local stdout only:
+  exit 2) shows saved excerpts in full, page by page.
+  `FULL_PAGE_TEXT_BUDGET_CHARS` = 262,144 is the **upper bound on the total
+  number of saved-excerpt characters shown across all pages** (4 maximal
+  pages; PR #82 L2 review MAJOR-2): each page shows at most the remaining
+  budget, with no per-page minimum; once the budget is used, later pages keep
+  source, relation, state, retrieval time, HTTP status, `Excerpt truncated`,
+  URLs, title and description, add `Excerpt display: shortened (shown 0 of M
+  saved characters; … full-text display budget of 262144 characters used)`
+  and show `not_shown (full-text display budget used)` instead of excerpt
+  text. Pages without saved text and `stale_reference` pages use no budget.
+  Each page with saved text states `Excerpt display: complete (all M saved
+  characters)` or `shortened`. The default 4096 characters per page are
+  unchanged and saved records are never changed. The character budget is a
+  separate contract from the stdout byte bound: fences, `\uXXXX` escaping,
+  labels and provenance are bounded by the existing record-derived
+  `--post-id` section limit (and 256 KiB without `--post-id`). (Before the
+  L2 remediation the code kept at least 4096 characters per page, so the
+  total grew with the page count; that behaviour was removed.) It is offline,
+  read-only and local stdout only:
   same preflight/render path, no network, no store write; the literal fence,
   provenance, `stale_reference` and the record-derived `--post-id` section
   bound are reused. The thread section and the stage-2 thread output contract
@@ -188,7 +213,13 @@ Capture-quality topic (`tests/test_reference_capture_quality.py`, synthetic):
   line, tabs and an ASCII diagram kept; UI, line numbers and the comment are
   absent. A `markdown-body` outside `file` keeps the `main` fallback; an empty
   file region falls back to `main`/body; no text at all is
-  `no_extractable_text`.
+  `no_extractable_text`. L2 remediation (CLI save): a single file whose name
+  is recognized but body region is not, and two files of which only one body
+  region is recognized, fall back to `main` with every body saved; a fully
+  recognized two-file page keeps structural extraction without page UI; a
+  page holding only a file name is `no_extractable_text`; a region whose
+  entries are dropped by 257 nested elements falls back with HEAD and TAIL;
+  a 512 KiB nesting input inside a file body stays within the 8 s deadline.
 - **Q-2 storage:** a 20,000-character ASCII/Japanese/code text is saved to its
   end marker and re-read; 65,535 / 65,536 / 65,537 boundaries; worst-case JSON
   escaping (control characters in title, description and excerpt) fits the
@@ -199,8 +230,12 @@ Capture-quality topic (`tests/test_reference_capture_quality.py`, synthetic):
   view with the `shortened` line and the full view with `complete`, store hash
   unchanged; `--full-page-text` without `--post-id` or without
   `--include-saved-details` is `invalid_input`; capture truncation and display
-  shortening are reported independently; the multi-page full view follows the
-  262,144-character budget; the part of the view before the thread-page section
+  shortening are reported independently; the multi-page full view never shows
+  more than 262,144 excerpt characters in total: seven maximal pages show
+  4 × 65,536 and then 0 (remaining budget 0), remaining budgets of 1,000 and
+  5,536 characters are shown exactly on the fifth page and 0 on the sixth, and
+  pages without saved text or with `stale_reference` use no budget, with
+  source and state kept on every page; the part of the view before the thread-page section
   (incl. the thread section) is identical in both views; without `--post-id`,
   20 maximal records stay within 256 KiB.
 - **Q-4 compatibility/safety:** a stage-3 record (4096 characters, truncated)
@@ -210,7 +245,17 @@ Capture-quality topic (`tests/test_reference_capture_quality.py`, synthetic):
   limit and additionally check the full view).
 - **Q-5 evidence:** RED (13 of 17 new tests failed before implementation) →
   GREEN; full product suite, `verify_repo`, `git diff --check`; exact-head CI
-  and independent L2 review on the published head are separate steps.
+  and independent L2 review on the published head are separate steps. (Record
+  of the first round, kept as written; the independent L2 review found that
+  the RED commit `a095444` run alone stops at import because the new
+  constants were not yet defined, so the 13/17 breakdown was not
+  reproducible from that commit alone.) PR #82 L2 remediation: the 9 new or
+  rewritten tests were run against the unchanged product code at `fc99ab0`
+  (RED commit `4f0d70a`, no temporary product change): 7 failed for the
+  reported reasons (name-only and partial recognition saved names without
+  bodies, TAIL lost behind the stack bound, 274,432 / 269,336 excerpt
+  characters shown), 2 passed as guards of unchanged behaviour (fully
+  recognized multi-file extraction; no budget use by empty/stale pages).
 - **Q-6 real use (separate approval; NOT_RUN):** re-capturing the same Gist URL
   to measure UI removal, saved volume, structure and default/full views needs
   new owner approval; no real data or URL goes into PR/CI.
