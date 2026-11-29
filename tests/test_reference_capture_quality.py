@@ -208,6 +208,72 @@ class ReferenceCaptureQualityTests(stage3.ThreadPageCaptureTests):
         self.assertIn("TAIL", excerpt)
         self.assertLess(elapsed, page_capture.TIMEOUT_SECONDS)
 
+    # ---- Q-1 residual MAJOR-1 (PR #82 L2 re-review) -----------------------
+    def test_Q1_10_unrecognized_file_container_next_to_full_file_falls_back(self):
+        page = (b"<html><body><main>"
+                b"<div class='file'><strong class='gist-blob-name'>a.py</strong>"
+                b"<div class='blob-wrapper'><pre>BODY_A</pre></div></div>"
+                b"<div class='file'><span>b.py</span><section>BODY_B</section></div>"
+                b"</main></body></html>")
+        out, record = self.capture(page)
+        self.assertEqual(record["state"], "captured")
+        self.assertEqual(record["excerpt"], "a.py\nBODY_A\nb.py\nBODY_B")
+        self.assertFalse(record["excerpt_truncated"])
+
+    def test_Q1_11_name_only_main_moves_on_to_body_candidate(self):
+        page = (b"<html><body><div class='file'><main><span class='gist-blob-name'>b.py</span>"
+                b"</main><section>BODY_B</section></div></body></html>")
+        out, record = self.capture(page)
+        self.assertEqual(record["state"], "captured")
+        self.assertEqual(record["excerpt"], "b.py\nBODY_B")
+        self.assertEqual((out["state"], out["excerpt_truncated"]), ("captured", False))
+
+    def test_Q1_12_candidate_adoption_combinations_never_drop_present_body(self):
+        kinds = {
+            "full": ("<div class='file'><strong class='gist-blob-name'>{n}</strong>"
+                     "<div class='blob-wrapper'><pre>{b}</pre></div></div>"),
+            "unknown_body": ("<div class='file'><strong class='gist-blob-name'>{n}</strong>"
+                             "<section><pre>{b}</pre></section></div>"),
+            "unrecognized": "<div class='file'><span>{n}</span><section>{b}</section></div>",
+            "empty_body_region": ("<div class='file'><strong class='gist-blob-name'>{n}</strong>"
+                                  "<div class='blob-wrapper'></div></div>"),
+            "name_only": "<div class='file'><strong class='gist-blob-name'>{n}</strong></div>",
+            "split_main": ("<div class='file'><main><span class='gist-blob-name'>{n}</span>"
+                           "</main><section>{b}</section></div>"),
+        }
+        has_body = {"full": True, "unknown_body": True, "unrecognized": True,
+                    "empty_body_region": False, "name_only": False, "split_main": True}
+        for first in kinds:
+            for second in kinds:
+                for wrap in ("main", "none"):
+                    if wrap == "main" and "split_main" in (first, second):
+                        continue  # main cannot nest inside main
+                    parts = []
+                    for name, kind in (("a.py", first), ("b.py", second)):
+                        parts.append(kinds[kind].format(n=name, b="BODY_" + name[0].upper()))
+                    inner = _UI + "".join(parts)
+                    if wrap == "main":
+                        inner = "<main>" + inner + "</main>"
+                    page = ("<html><body>" + inner + "</body></html>").encode("utf-8")
+                    with self.subTest(first=first, second=second, wrap=wrap):
+                        _, _, excerpt, truncated = page_capture._extract_html(page, technical=True)
+                        self.assertFalse(truncated)
+                        expected = [b for b, k in (("BODY_A", first), ("BODY_B", second))
+                                    if has_body[k]]
+                        for body_text in expected:
+                            self.assertIsNotNone(excerpt)
+                            self.assertIn(body_text, excerpt)
+                        if first == second == "full":
+                            # Complete structural candidate keeps UI out.
+                            self.assertEqual(excerpt, "a.py\nBODY_A\nb.py\nBODY_B")
+                        if expected:
+                            continue
+                        # No file body anywhere: only the page UI text can remain,
+                        # never a names-only capture.
+                        if excerpt is not None:
+                            lines = {l.strip() for l in excerpt.split("\n") if l.strip()}
+                            self.assertFalse(lines <= {"a.py", "b.py"})
+
     # ---- Q-2 storage volume ----------------------------------------------
     def test_Q2_01_long_mixed_text_is_saved_to_end_marker_and_reread(self):
         text = _long_text(20000)
