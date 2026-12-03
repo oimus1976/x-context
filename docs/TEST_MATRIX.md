@@ -406,7 +406,8 @@ legacy extraction; AC-3 separate sidecar persistence preserving other records an
 files, and corrupt/inconsistent/X-target/mixed-subject stores stopping before
 network; AC-4 offline Markdown (with and without `--post-id`), `stale_reference` for
 changed URLs or missing thread records without old text, no new section without
-the sidecar, and quoted untrusted excerpts. Real Gist/site access is NOT_RUN.
+the sidecar, and quoted untrusted excerpts. Real Gist access is recorded by the
+owner-device UATs (PR #81, PR #82 Q-6); other real sites are NOT_RUN.
 
 L2 review 6096552383 remediation adds 7 tests (26 total): M-1 blank lines,
 empty Gist cells and tabs from storage to Markdown; M-2 literal fenced fields
@@ -449,4 +450,25 @@ file body stays within the deadline. The re-review remediation adds CLI-save
 cases for a complete file next to an unrecognized `file` container (both
 bodies saved) and a name-only `main` with the body outside it (body saved),
 plus a six-shape × two-placement candidate-adoption combination test.
-Real Gist re-capture (Q-6) is NOT_RUN.
+Real Gist re-capture (Q-6) PASSED with constraints on the owner device (PR #82
+comment 7262426040); it is a real-boundary record, not a CI test.
+
+Issue #83 / SPEC-0010 `context` real-stdout encoding
+(`tests/test_context_stdout_encoding.py`, synthetic stores from the
+stage-3 fixture): real subprocesses with `PYTHONIOENCODING=cp932` for the
+plain, combined, `--post-id` and `--full-page-text` views to a pipe and to a
+file, each byte-equal to the in-process rendering encoded as UTF-8 (no BOM,
+no CR) with Japanese, box drawing, emoji, em dash, tab and cp932-specific
+characters kept; a cp932/CRLF fake process stdout receiving raw UTF-8 LF bytes;
+an injected cp932/CRLF stream and a text-only `sys.stdout` replacement keeping
+their previous behavior; `read` through the process stdout still cp932/CRLF;
+`output_error` diagnostics (exit 2, no exception text) for binary write,
+binary flush and text flush failures, a missing stdout and an unencodable view
+(zero bytes written); a closed pipe and a read-only stdout handle in real
+subprocesses with exactly one diagnostic line and no traceback or
+"Exception ignored"; exit 2 when stdout and stderr share a closed pipe or the
+diagnostic write or flush fails; unchanged store hashes with network and
+credential tripwires. For AC-8, a Windows-only test runs the README and SPEC
+save procedure in Windows PowerShell 5.1 with a synthetic profile path
+containing spaces and compares the saved UTF-8/LF bytes to the rendered view.
+Direct console display under cp932 has a separate manual owner-device record.

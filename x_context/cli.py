@@ -125,6 +125,63 @@ def _write_json_line(stream: TextIO, value: dict[str, object]) -> None:
     stream.write("\n")
 
 
+def _write_context_to_process_stdout(view: str) -> bool:
+    """Write a ``context`` view to the process stdout as UTF-8, no BOM, LF only.
+
+    Issue #83: a piped/redirected stdout on Windows uses the locale encoding
+    (e.g. cp932) and translates LF to CRLF, so the view is encoded here and
+    written to the binary layer, bypassing both. A text-only replacement
+    without a binary layer (``contextlib.redirect_stdout``) keeps the previous
+    text write. Returns False on any detectable failure (no stdout, encoding,
+    write or flush); the caller then reports the fixed ``output_error``
+    category. Bytes already written cannot be withdrawn, so partial output is
+    never a valid result.
+    """
+    stream = sys.stdout
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None:
+        try:
+            data = memoryview(view.encode("utf-8"))
+        except UnicodeError:
+            # Nothing was written and the stream itself is intact.
+            return False
+    try:
+        if buffer is None:
+            stream.write(view)
+            return True
+        stream.flush()
+        while data:
+            written = buffer.write(data)
+            if not written or written < 0:
+                raise OSError("short write")
+            data = data[written:]
+        buffer.flush()
+        return True
+    except Exception:
+        _discard_failed_stream(stream)
+        return False
+
+
+def _discard_failed_stream(stream: object) -> None:
+    """Point a failed stream's descriptor at the null device (best effort).
+
+    Unflushed bytes left in the failed stream would otherwise be flushed again
+    at interpreter exit, printing "Exception ignored" and replacing exit code 2
+    with 120. Streams without a descriptor are left as they are.
+    """
+    try:
+        fd = stream.fileno()
+        null = os.open(os.devnull, os.O_WRONLY)
+    except Exception:
+        return
+    try:
+        os.dup2(null, fd)
+    except OSError:
+        pass
+    finally:
+        os.close(null)
+
+
 def _write_error(
     stream: TextIO,
     *,
@@ -621,12 +678,28 @@ def main(
             except Exception:
                 category = "storage_error"
             else:
-                selected_stdout.write(view)
-                return 0
-        _write_json_line(selected_stderr, {
-            "diagnostic": "error", "operation": "context",
-            "error_category": category, "provider_requests_attempted": 0,
-        })
+                if stdout is not None:
+                    # An explicitly injected stream keeps its own encoding and
+                    # newline settings (Issue #83 AC-5).
+                    selected_stdout.write(view)
+                    return 0
+                if _write_context_to_process_stdout(view):
+                    return 0
+                category = "output_error"
+        try:
+            _write_json_line(selected_stderr, {
+                "diagnostic": "error", "operation": "context",
+                "error_category": category, "provider_requests_attempted": 0,
+            })
+            if category == "output_error":
+                selected_stderr.flush()
+        except Exception:
+            if category != "output_error":
+                raise
+            # stderr may point to the same failed destination as stdout.
+            # Prevent its buffered bytes from being retried at interpreter exit.
+            if stderr is None:
+                _discard_failed_stream(selected_stderr)
         return 2
 
     if args.command == "auth":

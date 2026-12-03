@@ -5,7 +5,11 @@ Status: stage 3 merged in PR #81 (merge commit
 PASS with an extraction-volume constraint (PR #81 comment 7236789348);
 post-merge LOCAL CLOSEOUT PASS; SAFE CLEANUP plan-only BLOCKED by unrelated
 legacy worktrees (deferred maintenance). The capture-quality topic below
-(Q-1..Q-6) is a Draft implementation verified with synthetic tests only.
+(Q-1..Q-6) was merged in PR #82 (merge commit
+`048c144aca93ce22472d8c96491b557998bd82f3`, PR head `d64d7a5`); the real Gist
+re-capture (Q-6, PR #82 comment 7262426040) PASSED with comparison-range
+constraints; post-merge LOCAL CLOSEOUT PASS (Issue #77 comment 7262589859);
+SAFE CLEANUP plan-only BLOCKED by the same legacy worktrees (deferred).
 Base (stage 3): `main` `7c8878c3c83bb765de07a1b84006b3d82a6e1bd6` (PR #79 merged).
 Base (capture quality): `main` `8bd7505249203eded1f04b1c6f8a4b58eccffd9f`.
 Design source: Issue #77 comment 7232454206 (stage 3); comment 7236934301
@@ -85,7 +89,7 @@ completed by also keeping leading and trailing blank code lines (no newline
 stripping of preformatted text or of the excerpt; they count toward the
 4096-character truncation boundary).
 
-## Capture-quality topic (Issue #77 comment 7236934301; Draft, synthetic only)
+## Capture-quality topic (Issue #77 comment 7236934301; merged in PR #82)
 
 Evidence from the real Gist UAT: the 4096-character excerpt was full
 (`excerpt_truncated=true`), 1,203 characters of it were page UI inside `main`,
@@ -272,6 +276,12 @@ Capture-quality topic (`tests/test_reference_capture_quality.py`, synthetic):
   (the unrecognized container's body missing from a `captured` excerpt;
   `no_extractable_text` for a name-only `main` with the body outside it;
   15 of 61 combinations), then GREEN after the fix.
-- **Q-6 real use (separate approval; NOT_RUN):** re-capturing the same Gist URL
-  to measure UI removal, saved volume, structure and default/full views needs
-  new owner approval; no real data or URL goes into PR/CI.
+- **Q-6 real use (separately approved; PASS with constraints, PR #82 comment
+  7262426040):** one re-capture of the same Gist (1 GET, X API 0): saved text
+  4,096 → 41,583 characters, `excerpt_truncated` true → false, page UI
+  1,203 → 0 characters, the rendered file body complete in order to its end
+  against the real DOM, 4 `pre` blocks (320 lines, 55 blank) exact, default
+  view 4,096 characters with the shortened note and full view equal to the
+  saved text, other stores unchanged. N/A on that page: tabs, multiple files.
+  NOT_VERIFIED: raw Markdown (rendered HTML joins soft line breaks), other
+  sites. No real data or URL goes into PR/CI.
