@@ -5,6 +5,7 @@ fixture; no real data, credentials, network or X API. A cp932 locale is
 simulated with ``PYTHONIOENCODING=cp932`` so the subprocess tests run the same
 way on Windows and on POSIX CI.
 """
+import base64
 import hashlib
 import io
 import json
@@ -165,6 +166,43 @@ class ContextStdoutSubprocessTests(unittest.TestCase):
             os.close(write_end)
         self.assert_output_error(r)
 
+    def test_AC6_shared_closed_pipe_preserves_exit_2(self):
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        try:
+            r = self.run_child(PATHS["full"], stdout=write_end, stderr=subprocess.STDOUT)
+        finally:
+            os.close(write_end)
+        self.assertEqual(r.returncode, 2)
+
+    @unittest.skipUnless(sys.platform == "win32", "requires Windows PowerShell 5.1")
+    def test_AC8_powershell_51_documented_save_with_spaces_in_userprofile(self):
+        def save_command(path):
+            return next(line for line in path.read_text(encoding="utf-8").splitlines()
+                        if line.startswith(("cmd /c ", "cmd.exe /d /c --% "))
+                        and "--full-page-text" in line)
+
+        command = save_command(REPO / "README.md")
+        self.assertEqual(command, save_command(
+            REPO / "docs/specs/0010-context-stdout-encoding.md"))
+        script = (
+            'if ($PSVersionTable.PSVersion -notlike "5.1.*") { exit 99 }\n'
+            + command.replace("POST_ID", "100") + "\nexit $LASTEXITCODE\n"
+        )
+        encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+        expected = _render(self.store.env, PATHS["full"]).encode("utf-8")
+        child_env = dict(self.env)
+        child_env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + child_env["PATH"]
+        with tempfile.TemporaryDirectory(prefix="Synthetic User ") as home:
+            child_env["USERPROFILE"] = home
+            r = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                cwd=REPO, env=child_env,
+                capture_output=True, timeout=60,
+            )
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
+            self.assertEqual((Path(home) / "x-context-context.md").read_bytes(), expected)
+
     def test_AC6_unwritable_stdout_is_diagnosed_without_exit_time_reraise(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "readonly.md"
@@ -261,6 +299,16 @@ class ContextStdoutInProcessTests(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertEqual(json.loads(err), OUTPUT_ERROR)
                 self.assertNotIn("SECRET-DETAIL", err)
+
+    def test_AC6_stderr_write_or_flush_failure_preserves_exit_2(self):
+        for method in ("write", "flush"):
+            with self.subTest(method=method):
+                err = io.StringIO()
+                fake = _FakeRealStdout(_FailingBuffer(fail_write=True))
+                with (patch.object(sys, "stdout", fake),
+                      patch.object(err, method, side_effect=OSError("stderr unavailable"))):
+                    rc = cli.main(PATHS["post"], environ=self.store.env, stderr=err)
+                self.assertEqual(rc, 2)
 
     def test_AC6_unencodable_view_writes_no_bytes(self):
         fake = _FakeRealStdout()

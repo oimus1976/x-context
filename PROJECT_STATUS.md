@@ -17,7 +17,7 @@ of `sys.stdout` as UTF-8, no BOM, LF only; injected streams, text-only
 output failures end with `error_category: output_error` and exit 2, and a failed
 descriptor is pointed at the null device so exit-time flushing does not
 re-raise. README gives `cmd /c "… > file"` as the PowerShell 5.1 procedure.
-Evidence: RED at `048c144` — 9 of 12 new test methods failed (15 subtest
+Initial implementation evidence: RED at `048c144` — 9 of 12 new test methods failed (15 subtest
 failures, 7 errors; the 3 AC-5 guards pass before and after), GREEN 12/12;
 100 related tests OK; Windows full suite 605 tests OK (skipped 1); `verify_repo` PASS;
 `git diff --check` PASS. AC-8 (owner device, Windows PowerShell 5.1, console
@@ -25,12 +25,16 @@ forced to cp932, synthetic store): direct console display exit 0 with all
 test characters shown; the README `cmd /c` procedure produced bytes identical
 to the expected UTF-8/LF output; a PowerShell pipeline under cp932 still
 garbles (documented, not the standard procedure).
-Exact-head CI and the independent L2 review are pending; Ready and merge are
-human-final. No real data, X API, network or AI transfer was used.
+Initial exact-head CI passed the required jobs. Independent L2 on `6048181`
+requested changes (PR #84 comment 7263861409). The remediation keeps exit 2
+when stdout and stderr share a closed pipe, and retains the fixed diagnostic
+when stderr is writable. The revised PowerShell 5.1 save command quotes the
+profile path. Synthetic subprocess tests cover both findings. Ready and merge
+are human-final. Validation of this change uses synthetic data only.
 
 ## Historical: Issue #77 — reference page capture quality (merged PR #82)
 
-Merged 2026-11-29 (`048c144`, PR head `d64d7a5`). Real Gist re-capture Q-6 PASS
+Merged 2026-11-29 UTC (2026-11-30 JST; `048c144`, PR head `d64d7a5`). Real Gist re-capture Q-6 PASS
 with comparison-range constraints (PR #82 comment 7262426040: 4,096 → 41,583
 saved characters, page UI 1,203 → 0, rendered body complete against the real
 DOM; raw Markdown and other sites not verified). Post-merge LOCAL CLOSEOUT

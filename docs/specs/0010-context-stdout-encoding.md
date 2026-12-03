@@ -34,14 +34,15 @@ untested.
    other commands (`read`, `bookmarks`, `likes`, `posts`, `page`, `image`,
    `thread`, `auth`) are unchanged. No `--output-file` option is added.
 4. Detectable output failures — no stdout, an unencodable view, a text-layer
-   flush, binary write or flush failure — end with the existing stderr JSON
-   diagnostic shape and exit 2:
+   flush, binary write or flush failure — end with exit 2 and, if stderr
+   is writable, the existing stderr JSON diagnostic:
    `{"diagnostic":"error","operation":"context","error_category":"output_error","provider_requests_attempted":0}`.
    No saved data and no exception text is included.
-5. After a failure on a stream with a file descriptor, the descriptor is
-   pointed at the null device (best effort) so unflushed bytes are not flushed
-   again at interpreter exit; there is no "Exception ignored" message and the
-   exit code stays 2.
+5. After a process-output failure, the failed stdout descriptor is pointed
+   at the null device (best effort). The stderr diagnostic is written and
+   flushed. If that fails, the failed process stderr descriptor is also pointed
+   at the null device. Sharing a closed pipe therefore keeps exit 2 without a
+   traceback or an exit-time "Exception ignored" message.
 6. Bytes already written before a failure cannot be withdrawn. Partial output
    of a failed run is never a valid result.
 7. No store write, credential access, network request or X API request.
@@ -52,8 +53,11 @@ Save a view with a direct redirection run by `cmd`, so PowerShell does not
 re-decode the bytes:
 
 ```powershell
-cmd /c "python -m x_context context --include-saved-details --post-id POST_ID --full-page-text > %USERPROFILE%\x-context-context.md"
+cmd.exe /d /c --% python -m x_context context --include-saved-details --post-id POST_ID --full-page-text > "%USERPROFILE%\x-context-context.md"
 ```
+
+Replace `POST_ID` with the numeric Post ID. The stop-parsing token `--%` passes the redirection to cmd.
+Quote the destination so it also works when the user profile path contains spaces.
 
 A PowerShell pipeline (`| Out-File`) or `>` still depends on
 `[Console]::OutputEncoding` and is not the standard procedure.
@@ -67,6 +71,6 @@ A PowerShell pipeline (`| Out-File`) or `>` still depends on
 | AC-3 | Japanese, box drawing, emoji, em dash, tab, cp932-specific characters kept | `test_AC2_AC3_utf8_without_bom_lf_only_and_characters_kept` |
 | AC-4 | plain, combined, `--post-id`, `--full-page-text` | `test_AC1_AC4_pipe_and_file_succeed_for_all_four_paths` |
 | AC-5 | injected stdout, rendered content and other commands unchanged | `test_AC5_injected_stdout_keeps_its_own_encoding_and_newline`, `test_AC5_text_only_stdout_replacement_keeps_text_write`, `test_AC5_read_command_real_stdout_contract_unchanged`; existing suite |
-| AC-6 | synthetic output failures: diagnostic, exit code, flush, no exit-time re-raise | `test_AC6_output_failures_use_fixed_diagnostic_and_exit_2`, `test_AC6_unencodable_view_writes_no_bytes`, `test_AC6_closed_pipe_is_diagnosed_without_exit_time_reraise`, `test_AC6_unwritable_stdout_is_diagnosed_without_exit_time_reraise` |
+| AC-6 | synthetic output failures: diagnostic, exit code, flush, no exit-time re-raise | `test_AC6_output_failures_use_fixed_diagnostic_and_exit_2`, `test_AC6_unencodable_view_writes_no_bytes`, `test_AC6_closed_pipe_is_diagnosed_without_exit_time_reraise`, `test_AC6_unwritable_stdout_is_diagnosed_without_exit_time_reraise`, `test_AC6_shared_closed_pipe_preserves_exit_2`, `test_AC6_stderr_write_or_flush_failure_preserves_exit_2` |
 | AC-7 | store changes, credential access, network and X API all 0 | `test_AC7_no_store_change_credentials_network_or_x_api`, `test_AC7_in_process_paths_make_no_network_attempt` |
-| AC-8 | Windows subprocess and PowerShell 5.1: direct console display and the documented procedure, synthetic data | manual owner-device record in the PR (not a CI test) |
+| AC-8 | Windows subprocess and PowerShell 5.1: direct console display and the documented procedure, synthetic data | manual owner-device console record in the PR; Windows-only `test_AC8_powershell_51_documented_save_with_spaces_in_userprofile` compares the saved bytes against the rendered UTF-8/LF view |

@@ -454,7 +454,7 @@ Real Gist re-capture (Q-6) PASSED with constraints on the owner device (PR #82
 comment 7262426040); it is a real-boundary record, not a CI test.
 
 Issue #83 / SPEC-0010 `context` real-stdout encoding
-(`tests/test_context_stdout_encoding.py`, 12 tests, synthetic stores from the
+(`tests/test_context_stdout_encoding.py`, synthetic stores from the
 stage-3 fixture): real subprocesses with `PYTHONIOENCODING=cp932` for the
 plain, combined, `--post-id` and `--full-page-text` views to a pipe and to a
 file, each byte-equal to the in-process rendering encoded as UTF-8 (no BOM,
@@ -466,6 +466,9 @@ their previous behavior; `read` through the process stdout still cp932/CRLF;
 binary flush and text flush failures, a missing stdout and an unencodable view
 (zero bytes written); a closed pipe and a read-only stdout handle in real
 subprocesses with exactly one diagnostic line and no traceback or
-"Exception ignored"; unchanged store hashes with network and credential
-tripwires. AC-8 (direct console display and the README `cmd /c` procedure in
-Windows PowerShell 5.1 under a cp932 console) is a manual owner-device record.
+"Exception ignored"; exit 2 when stdout and stderr share a closed pipe or the
+diagnostic write or flush fails; unchanged store hashes with network and
+credential tripwires. For AC-8, a Windows-only test runs the README and SPEC
+save procedure in Windows PowerShell 5.1 with a synthetic profile path
+containing spaces and compares the saved UTF-8/LF bytes to the rendered view.
+Direct console display under cp932 has a separate manual owner-device record.

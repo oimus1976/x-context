@@ -158,12 +158,12 @@ def _write_context_to_process_stdout(view: str) -> bool:
         buffer.flush()
         return True
     except Exception:
-        _discard_process_stdout(stream)
+        _discard_failed_stream(stream)
         return False
 
 
-def _discard_process_stdout(stream: object) -> None:
-    """Point a failed stdout descriptor at the null device (best effort).
+def _discard_failed_stream(stream: object) -> None:
+    """Point a failed stream's descriptor at the null device (best effort).
 
     Unflushed bytes left in the failed stream would otherwise be flushed again
     at interpreter exit, printing "Exception ignored" and replacing exit code 2
@@ -686,10 +686,20 @@ def main(
                 if _write_context_to_process_stdout(view):
                     return 0
                 category = "output_error"
-        _write_json_line(selected_stderr, {
-            "diagnostic": "error", "operation": "context",
-            "error_category": category, "provider_requests_attempted": 0,
-        })
+        try:
+            _write_json_line(selected_stderr, {
+                "diagnostic": "error", "operation": "context",
+                "error_category": category, "provider_requests_attempted": 0,
+            })
+            if category == "output_error":
+                selected_stderr.flush()
+        except Exception:
+            if category != "output_error":
+                raise
+            # stderr may point to the same failed destination as stdout.
+            # Prevent its buffered bytes from being retried at interpreter exit.
+            if stderr is None:
+                _discard_failed_stream(selected_stderr)
         return 2
 
     if args.command == "auth":

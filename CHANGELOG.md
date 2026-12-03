@@ -4,9 +4,9 @@
 
 - `context` writes the process stdout as UTF-8 without BOM and with LF line endings, bypassing the locale encoding (e.g. cp932) and CRLF translation of a piped/redirected Windows stdout (SPEC-0010). Previously every `context` view failed with `UnicodeEncodeError` (traceback, exit 1) under cp932 because of the header's em dash.
 - An injected `stdout`, a text-only `sys.stdout` replacement, the renderers, the stores and other commands' outputs are unchanged. No `--output-file` option.
-- Output failures (no stdout, unencodable view, write or flush failure) end with the fixed stderr diagnostic `error_category: output_error` and exit 2, with no data or exception text; a failed descriptor is pointed at the null device so exit-time flushing does not re-raise. Partial output of a failed run is not a valid result.
-- README documents `cmd /c "… > file"` as the Windows PowerShell 5.1 procedure, because PowerShell's own pipeline and `>` re-decode native output with the console encoding.
-- Add 12 synthetic tests (`tests/test_context_stdout_encoding.py`), including real subprocesses with `PYTHONIOENCODING=cp932`, a closed pipe and an unwritable stdout.
+- Output failures (no stdout, unencodable view, write or flush failure) exit 2. Writable stderr receives the fixed `error_category: output_error` diagnostic without data or exception text. Failed process stream descriptors are pointed at the null device so exit-time flushing does not re-raise, including when stdout and stderr share a closed pipe. Partial output of a failed run is not a valid result.
+- README documents the Windows PowerShell 5.1 save procedure using `cmd.exe` for byte-preserving redirection and a quoted destination for profile paths containing spaces.
+- Add synthetic tests (`tests/test_context_stdout_encoding.py`), including real subprocesses with `PYTHONIOENCODING=cp932`, separate and shared closed pipes, an unwritable stdout, and the PowerShell 5.1 save procedure with a space-containing profile path.
 
 ## Issue #77 — reference page capture quality (merged in PR #82)
 
@@ -15,7 +15,7 @@
 - Separate display from storage: `context --include-saved-details` shows at most 4096 characters per thread page and adds an `Excerpt display: shortened (…)` line when the saved text continues. New `--full-page-text` (only with `--include-saved-details --post-id`) shows saved text in full, offline and read-only; 262,144 is the upper bound on the total excerpt characters shown across all pages (a page gets at most the remaining budget, then only source, state and `not_shown`; PR #82 L2 MAJOR-2). The stdout byte bound (fences, escaping, labels) is separate and unchanged. `Excerpt truncated` still means capture-time truncation. The thread section and legacy views are unchanged.
 - Legacy `page capture`, the capture boundary (1 URL, 3 GETs, 8 s, 512 KiB, X API 0, X/`t.co` refusal) and other stores are unchanged.
 - Merged in PR #82 (`048c144`). Real Gist re-capture (Q-6) PASSED with comparison-range constraints (PR #82 comment 7262426040); post-merge LOCAL CLOSEOUT PASS.
-- Add 17 synthetic tests (`tests/test_reference_capture_quality.py`; 25 after the PR #82 L2 remediation, which also rewrote the multi-page budget test; 28 after the re-review remediation); two stage-3 truncation tests move their boundary to the technical limit and also check the full view. Re-capturing the real Gist (Q-6), real sites and owner data are NOT_RUN.
+- Add 17 synthetic tests (`tests/test_reference_capture_quality.py`; 25 after the PR #82 L2 remediation, which also rewrote the multi-page budget test; 28 after the re-review remediation); two stage-3 truncation tests move their boundary to the technical limit and also check the full view. At the synthetic-test checkpoint, real Gist re-capture (Q-6), other real sites and owner data were NOT_RUN. The later Q-6 result is recorded above.
 
 ## Issue #77 stage 3 — one saved thread reference page (merged in PR #81)
 
