@@ -18,6 +18,7 @@ from . import thread_pages
 from . import image_capture
 from . import bookmark_enrichment
 from . import bookmark_threads
+from . import bookmark_threads_v2
 
 from .credential_lifecycle import (
     Clock,
@@ -96,6 +97,13 @@ def _build_parser() -> argparse.ArgumentParser:
     thread_command.add_argument("--post-id", required=True)
     thread_command.add_argument("--max-results", type=int, default=bookmark_threads.DEFAULT_SEARCH_RESULTS)
     thread_command.add_argument("--confirm-network-request", action="store_true")
+    # Issue #80. Omitted flags keep the stage-2 command (v1 file, one search page).
+    thread_command.add_argument("--search-scope", choices=("auto", "recent", "all", "none"), default=None)
+    thread_command.add_argument("--max-walkup-requests", type=int, default=None)
+    thread_command.add_argument("--max-search-pages", type=int, default=None)
+    thread_command.add_argument("--seed", choices=("auto", "bookmarked", "quoted", "both"), default=None)
+    thread_command.add_argument("--plan", action="store_true",
+                                help="print a local worst-case request and cost estimate; no network")
     context_parser = subparsers.add_parser("context", add_help=True, allow_abbrev=False)
     context_parser.add_argument("--max-items", type=int, default=10)
     context_parser.add_argument("--include-saved-details", action="store_true",
@@ -323,6 +331,193 @@ def _run_auth_login(
     return 0
 
 
+def _thread_v2_requested(args: argparse.Namespace) -> bool:
+    """True when the caller opted into Issue #80. The bare stage-2 command stays v1."""
+    return bool(
+        args.plan or args.search_scope or args.seed
+        or args.max_walkup_requests is not None
+        or args.max_search_pages is not None
+    )
+
+
+def _v2_rates(stats: bookmark_threads_v2.CollectStats) -> dict[str, dict[str, int | None]]:
+    return {
+        "post_lookup": _rate_limit_dict(stats.post_lookup_rate_limit),
+        "search_all": _rate_limit_dict(stats.search_all_rate_limit),
+        "search_recent": _rate_limit_dict(stats.search_recent_rate_limit),
+    }
+
+
+def _run_thread_capture_v2(
+    *,
+    args: argparse.Namespace,
+    environ: Mapping[str, str],
+    transport: Transport | None,
+    stdout: TextIO,
+    stderr: TextIO,
+) -> int:
+    """One bookmark, same-author chain, bounded walk-up and search. No implicit retry."""
+
+    def emit(payload: dict[str, object], category: str | None = None) -> int:
+        _write_json_line(stderr if category else stdout, payload)
+        if category is None:
+            return 0
+        return _exit_code_for_category(category)
+
+    scope = args.search_scope or "auto"
+    seed_mode = args.seed or "auto"
+    walkup = bookmark_threads_v2.DEFAULT_MAX_WALKUP if args.max_walkup_requests is None else args.max_walkup_requests
+    pages = bookmark_threads_v2.DEFAULT_MAX_SEARCH_PAGES if args.max_search_pages is None else args.max_search_pages
+    if (args.thread_action != "capture"
+            or not _is_provider_compatible_post_id(args.post_id)
+            or type(args.max_results) is not int
+            or not bookmark_threads.MIN_SEARCH_RESULTS <= args.max_results <= bookmark_threads.MAX_SEARCH_RESULTS
+            or scope not in ("auto", "recent", "all", "none")
+            or seed_mode not in ("auto", "bookmarked", "quoted", "both")
+            or type(walkup) is not int or not 0 <= walkup <= bookmark_threads_v2.MAX_WALKUP_REQUESTS
+            or type(pages) is not int or not 1 <= pages <= bookmark_threads_v2.MAX_SEARCH_PAGES
+            or (args.plan and args.confirm_network_request)
+            or not args.plan and not args.confirm_network_request):
+        return emit({
+            "diagnostic": "error", "operation": "thread", "schema_version": "2",
+            "error_category": "invalid_input", "provider_requests_attempted": 0,
+            "persistence_attempted": False, "persistence_succeeded": False,
+            "persistence_may_have_occurred": False,
+        }, "invalid_input")
+
+    try:
+        store = bookmark_preflight(environ)
+        if store.value is None:
+            raise BookmarkStoreError("storage_error")
+        extras = bookmark_enrichment.preflight(store)
+        subject, seeds = bookmark_threads_v2.select_seeds(store, extras, args.post_id, seed_mode)
+        v1_snapshot = bookmark_threads.preflight(store)
+        v2_snapshot = bookmark_threads_v2.preflight(store)
+    except (BookmarkStoreError, EnrichmentError, ThreadStoreError) as exc:
+        return emit({
+            "diagnostic": "error", "operation": "thread", "schema_version": "2",
+            "error_category": exc.category, "provider_requests_attempted": 0,
+            "persistence_attempted": False, "persistence_succeeded": False,
+            "persistence_may_have_occurred": False,
+        }, exc.category)
+    except Exception:
+        return emit({
+            "diagnostic": "error", "operation": "thread", "schema_version": "2",
+            "error_category": "storage_error", "provider_requests_attempted": 0,
+            "persistence_attempted": False, "persistence_succeeded": False,
+            "persistence_may_have_occurred": False,
+        }, "storage_error")
+
+    now = bookmark_threads_v2.utcnow()
+    archive = bookmark_threads_v2.full_archive_enabled(dict(environ))
+    stored_posts = (v2_snapshot.value or {}).get("posts", {})
+    if args.plan:
+        for target_id, seed_role, _relation in seeds:
+            created = None
+            if scope == "auto":
+                created = bookmark_threads_v2.local_created_at(
+                    v2_snapshot.value, v1_snapshot.value, target_id)
+            resolved = (bookmark_threads_v2.decide_search_scope(
+                created, now, full_archive_enabled=archive) if scope == "auto" else scope)
+            estimate_pages = 0 if resolved == "none" else pages
+            estimate = bookmark_threads_v2.worst_case_estimate(walkup, estimate_pages, args.max_results)
+            _write_json_line(stdout, {
+                "diagnostic": "plan", "operation": "thread", "schema_version": "2",
+                "bookmark_post_id": args.post_id, "seed_role": seed_role,
+                "target_post_id": target_id, "search_scope": resolved,
+                "provider_requests_attempted": 0, **estimate,
+            })
+        return 0
+
+    bearer_token = environ.get(_BEARER_ENV)
+    if not _is_safe_bearer_token(bearer_token):
+        return emit({
+            "diagnostic": "error", "operation": "thread", "schema_version": "2",
+            "error_category": "configuration_error", "provider_requests_attempted": 0,
+            "persistence_attempted": False, "persistence_succeeded": False,
+            "persistence_may_have_occurred": False,
+        }, "configuration_error")
+
+    try:
+        result = bookmark_threads_v2.collect(
+            bookmark_post_id=args.post_id,
+            seeds=seeds,
+            bearer_token=bearer_token,
+            requested_scope=scope,
+            max_results=args.max_results,
+            max_walkup_requests=walkup,
+            max_search_pages=pages,
+            full_archive_enabled=archive,
+            now=now,
+            stored_posts=stored_posts,
+            v1_value=v1_snapshot.value,
+            transport=transport,
+            retrieved_at=now,
+        )
+    except ThreadStoreError as exc:
+        return emit({
+            "diagnostic": "error", "operation": "thread", "schema_version": "2",
+            "error_category": exc.category, "provider_requests_attempted": 0,
+            "persistence_attempted": False, "persistence_succeeded": False,
+            "persistence_may_have_occurred": False,
+        }, exc.category)
+
+    saved = False
+    if result.observations:
+        try:
+            document = bookmark_threads_v2.apply_observations(
+                v2_snapshot, v1_snapshot.value, v1_snapshot.raw,
+                subject_id=subject, observations=result.observations, retrieved_at=now,
+            )
+            bookmark_threads_v2.save(v2_snapshot, document)
+            saved = True
+        except ThreadStoreError as exc:
+            return emit({
+                "diagnostic": "error", "operation": "thread", "schema_version": "2",
+                "error_category": exc.category,
+                "provider_requests_attempted": result.stats.requests_attempted,
+                "persistence_attempted": True, "persistence_succeeded": False,
+                "persistence_may_have_occurred": exc.may_have_occurred,
+                "rate_limits": _v2_rates(result.stats),
+            }, exc.category)
+
+    if result.terminal_category:
+        return emit({
+            "diagnostic": "error", "operation": "thread", "schema_version": "2",
+            "error_category": result.terminal_category,
+            "provider_requests_attempted": result.stats.requests_attempted,
+            "walkup_requests": result.stats.walkup_requests,
+            "search_pages": result.stats.search_pages,
+            "persistence_attempted": saved, "persistence_succeeded": saved,
+            "persistence_may_have_occurred": False,
+            "rate_limits": _v2_rates(result.stats),
+        }, result.terminal_category)
+
+    _write_json_line(stdout, {
+        "operation": "thread", "schema_version": "2",
+        "bookmark_post_id": args.post_id, "persistence_succeeded": True,
+        "seeds": [{
+            "seed_role": obs["anchor"]["seed_role"],
+            "target_post_id": obs["anchor"]["target_post_id"],
+            "thread_key": obs["thread_key"],
+            "completeness": None if obs["thread"] is None else obs["thread"]["completeness"],
+            "completeness_flags": [] if obs["thread"] is None else obs["thread"]["completeness_flags"],
+            "search_scope_used": None if obs["thread"] is None else obs["thread"]["last_collection"]["search_scope_used"],
+            "search_state": None if obs["thread"] is None else obs["thread"]["last_collection"]["search_state"],
+        } for obs in result.observations],
+    })
+    _write_json_line(stderr, {
+        "diagnostic": "usage", "operation": "thread", "schema_version": "2",
+        "provider_requests_attempted": result.stats.requests_attempted,
+        "walkup_requests": result.stats.walkup_requests,
+        "search_pages": result.stats.search_pages,
+        "search_returned_count": result.stats.search_returned_count,
+        "rate_limits": _v2_rates(result.stats),
+        "persistence_attempted": True, "persistence_succeeded": True,
+    })
+    return 0
+
+
 def _run_thread_capture(
     *,
     args: argparse.Namespace,
@@ -355,6 +550,11 @@ def _run_thread_capture(
             "rate_limits": empty_rates if rates is None else rates,
         })
         return _exit_code_for_category(category)
+
+    if _thread_v2_requested(args):
+        return _run_thread_capture_v2(
+            args=args, environ=environ, transport=transport, stdout=stdout, stderr=stderr,
+        )
 
     if (args.thread_action != "capture"
             or not args.confirm_network_request
@@ -663,11 +863,13 @@ def main(
                         pages = page_capture.preflight(snapshot, metadata)
                         images = image_capture.preflight(snapshot, metadata)
                     threads = bookmark_threads.preflight(snapshot)
+                    threads_v2 = bookmark_threads_v2.preflight(snapshot)
                     # Read independently of the enrichment/AC-2 page sidecars.
                     saved_thread_pages = thread_pages.preflight(snapshot)
                     view = render_combined_context(
                         snapshot, metadata, pages, images,
                         threads=threads, thread_pages=saved_thread_pages,
+                        threads_v2=threads_v2,
                         max_items=args.max_items, post_id=args.post_id,
                         full_page_text=args.full_page_text)
                 else:

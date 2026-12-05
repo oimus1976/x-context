@@ -343,8 +343,17 @@ def reconstruct_same_author_thread(
     search_max_results: int | None,
     search_state: str,
     search_truncated: bool,
+    search_posts_source: str = "full_archive_search",
+    search_included_source: str = "full_archive_search",
+    lookup_included_source: str = "post_lookup",
+    extra_posts: tuple[tuple[dict, str], ...] = (),
 ) -> dict:
-    """Reconstruct same-author ancestor/descendant thread strictly via replied_to links."""
+    """Reconstruct same-author ancestor/descendant thread strictly via replied_to links.
+
+    Source labels default to the stage-2 values. Issue #80 passes distinct
+    include/search labels and already-fetched walk-up posts; omitting the new
+    arguments keeps a stage-2 record byte-compatible.
+    """
     target_id = target_post["id"]
     target_author_id = target_post.get("author_id")
     target_conversation_id = target_post.get("conversation_id")
@@ -363,9 +372,10 @@ def reconstruct_same_author_thread(
     same_author_pool: dict[str, tuple[dict, str]] = {target_id: (target_post, "post_lookup")}
     if target_author_id is not None and target_conversation_id is not None:
         for post, source in (
-            *((p, "post_lookup") for p in lookup_included_posts),
-            *((p, "full_archive_search") for p in search_posts),
-            *((p, "full_archive_search") for p in search_included_posts),
+            *((p, lookup_included_source) for p in lookup_included_posts),
+            *extra_posts,
+            *((p, search_posts_source) for p in search_posts),
+            *((p, search_included_source) for p in search_included_posts),
         ):
             if (post["id"] not in same_author_pool
                     and post.get("author_id") == target_author_id
