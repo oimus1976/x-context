@@ -472,3 +472,24 @@ credential tripwires. For AC-8, a Windows-only test runs the README and SPEC
 save procedure in Windows PowerShell 5.1 with a synthetic profile path
 containing spaces and compares the saved UTF-8/LF bytes to the rendered view.
 Direct console display under cp932 has a separate manual owner-device record.
+
+## Issue #80 / SPEC-0011 same-author thread collection (v2)
+
+`tests/test_bookmark_threads_v2.py` (synthetic fake transport only):
+
+| AC | Test |
+| --- | --- |
+| AC-THREAD-001 walk-up, budget, missing parent | `test_walkup_restores_root_without_search`, `test_walkup_budget_stops_and_records_partial`, `test_missing_parent_stops_the_walk` |
+| AC-THREAD-002 scope from local time; 7-day note | `test_scope_decision_boundaries_use_only_local_time`, `test_auto_uses_saved_created_at_and_does_not_call_both_searches`, `test_recent_window_note_for_an_old_root` |
+| AC-THREAD-003 no implicit search fallback; keep walk-up | `test_full_archive_refusal_saves_walkup_and_does_not_retry`, `test_usage_block_also_saves_walkup_without_another_endpoint` |
+| AC-THREAD-004 bounded pages, `sort_order`, 1.1s gap, 429 stops | `test_search_pages_stop_at_budget_and_space_full_archive_calls`, `test_rate_limit_does_not_retry_or_replace_a_saved_thread` |
+| AC-THREAD-005 same author and conversation only | `test_other_authors_are_not_part_of_the_self_thread`, `test_includes_resolve_ancestors_without_extra_lookups` |
+| AC-THREAD-006 ID merge, no delete, contradictory link fails closed | `test_same_observation_merges_without_dropping_or_duplicating`, `test_absent_search_hit_is_kept_and_marked_not_returned`, `test_contradictory_parent_link_does_not_change_the_file`, `test_two_bookmarks_share_posts_and_keep_two_anchors` |
+| AC-THREAD-007 v1 and other stores unchanged; v1 import | `test_v1_is_migrated_and_left_unchanged`, `test_stage2_command_still_writes_only_v1` |
+| AC-THREAD-008 `--seed both` | `test_seed_both_collects_the_quote_and_the_bookmark` |
+| AC-THREAD-009 `--plan` for one bookmark; confirm required | `test_plan_is_local_and_confirmation_is_required_to_collect` |
+| AC-THREAD-010 Markdown positions, window note, shared thread | walk-up, recent-window, and two-bookmark tests above |
+| AC-THREAD-009 `--from-saved` batch | Not in this change |
+| AC-THREAD-011 no real network or credentials in tests | every test above uses `FakeThreadTransport` or no transport |
+
+Stage-2 regressions remain in `tests/test_bookmark_threads.py`. Real X API smoke is NOT_RUN.

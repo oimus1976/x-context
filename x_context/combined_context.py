@@ -13,6 +13,7 @@ from . import image_capture
 from .bookmark_enrichment import Snapshot as EnrichmentSnapshot
 from .bookmark_store import StoreSnapshot, _validate
 from .bookmark_threads import ThreadSnapshot
+from .bookmark_threads_v2 import ThreadV2Snapshot
 from .image_capture import ImageSnapshot
 from .local_context import ContextViewError, _visible_source_line
 from .page_capture import PageSnapshot
@@ -283,6 +284,113 @@ def _render_thread_pages(lines: list[str], records: list[dict], thread: dict | N
             _literal(lines, "Page text excerpt (untrusted website quotation; layout preserved)", excerpt)
 
 
+def _v2_section_limit(document: dict, anchors: list[dict]) -> int:
+    """Bound a selected bookmark's v2 section by the records it displays."""
+    keys = [anchor["thread_key"] for anchor in anchors if anchor.get("thread_key") in document["threads"]]
+    post_ids: list[str] = []
+    for key in keys:
+        post_ids.extend(document["threads"][key]["ordered_post_ids"])
+    shown = set(post_ids)
+    refs = {
+        rid: ref for rid, ref in document["referenced_posts"].items()
+        if shown.intersection(ref["from_post_ids"])
+    }
+    payload = {
+        "anchors": anchors,
+        "threads": {key: document["threads"][key] for key in keys},
+        "posts": {pid: document["posts"][pid] for pid in post_ids},
+        "referenced_posts": refs,
+    }
+    raw = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    return _ESCAPE_EXPANSION * raw + _THREAD_LABEL_BYTES_PER_ENTRY * (1 + len(post_ids) + len(refs))
+
+
+def _render_v2(lines: list[str], document: dict, bookmark_id: str, anchors: list[dict],
+               seen_threads: set[str]) -> None:
+    """Issue #80 display. A thread already shown for another bookmark is not repeated."""
+    for anchor in anchors:
+        key = anchor.get("thread_key")
+        lines.extend([
+            "",
+            f"### Same-author thread ({anchor['seed_role']})",
+            f"Bookmark relation: {anchor['bookmark_relation_to_target']}",
+            f"Target Post URL (ID-derived, not live-verified): https://x.com/i/web/status/{anchor['target_post_id']}",
+        ])
+        if not key or key not in document["threads"]:
+            lines.append("Thread key: not_returned")
+            continue
+        if key in seen_threads:
+            lines.append(
+                f"Shared thread: see thread {key} above (same-author posts are not repeated)")
+            continue
+        seen_threads.add(key)
+        thread = document["threads"][key]
+        last = thread["last_collection"]
+        flags = thread["completeness_flags"]
+        lines.extend([
+            f"Thread key: {key}",
+            f"Thread author (X-provided): {_format_author(thread['author_id'], thread['author_username'])}",
+            f"Search scope used: {last['search_scope_used']}",
+            f"Search state: {last['search_state']}",
+            f"Search query used: {_visible_source_line(last['search_query']) if last['search_query'] else 'not_run'}",
+            f"Thread completeness: {thread['completeness']}",
+            f"Completeness flags: {', '.join(flags)}",
+            f"Conversation root state: {thread['root_state']}",
+        ])
+        if "partial_search_window" in flags:
+            lines.append(
+                "Search window note: limited to the recent 7-day search window; "
+                "earlier posts in this conversation were not searched.")
+        if thread["missing_parent_id"] is not None:
+            missing = thread["missing_parent_id"]
+            lines.append(f"Missing parent Post ID: {missing} (https://x.com/i/web/status/{missing})")
+        if thread["unverified_missing_parent_ids"]:
+            listed = ", ".join(f"{mid} (https://x.com/i/web/status/{mid})"
+                               for mid in thread["unverified_missing_parent_ids"])
+            lines.append(f"Unverified missing parent Post IDs: {listed}")
+        ordered = thread["ordered_post_ids"]
+        origin = bookmark_id if bookmark_id in ordered else anchor["target_post_id"]
+        origin_index = ordered.index(origin) if origin in ordered else None
+        lines.append(f"Thread post count: {len(ordered)}")
+        ordered_set = set(ordered)
+        for index, pid in enumerate(ordered):
+            post = document["posts"][pid]
+            if pid == bookmark_id:
+                rel = "[bookmarked]"
+            elif pid == anchor["target_post_id"] and pid != bookmark_id:
+                rel = "[target]"
+            elif origin_index is None:
+                rel = "[unpositioned]"
+            else:
+                rel = f"[{index - origin_index:+d}]"
+            lines.extend([
+                "",
+                f"#### {rel} {pid}",
+                f"Post URL (ID-derived, not live-verified): https://x.com/i/web/status/{pid}",
+                f"Created at (X-provided): {post['created_at'] or 'not_returned'}",
+                f"Text source: {_text_source_label(post)}",
+                f"Acquisition sources: {', '.join(post['sources'])}",
+                f"Latest observation: {post['latest_observation']}",
+            ])
+            _quoted(lines, "Thread Post text (X-provided; untrusted quotation)", post["text"])
+        external = [
+            ref for ref in document["referenced_posts"].values()
+            if ordered_set.intersection(ref["from_post_ids"])
+        ]
+        if external:
+            lines.extend(["", "#### External references (not this author's self-thread)"])
+            for ref in sorted(external, key=lambda item: (int(item["id"]), item["relation"])):
+                lines.extend([
+                    "",
+                    f"##### External {ref['id']} ({ref['relation']})",
+                    f"Referenced Post URL (ID-derived, not live-verified): https://x.com/i/web/status/{ref['id']}",
+                    f"Author (X-provided): {_format_author(ref['author_id'], ref['author_username'])}",
+                    f"Latest observation: {ref['latest_observation']}",
+                ])
+                _quoted(lines, "Referenced Post text (X-included; untrusted quotation)",
+                        ref["text"] if ref["text_state"] == "recorded" else None)
+
+
 def render(
     bookmarks: StoreSnapshot,
     enrichment: EnrichmentSnapshot,
@@ -291,6 +399,7 @@ def render(
     *,
     threads: ThreadSnapshot | None = None,
     thread_pages: ThreadPageSnapshot | None = None,
+    threads_v2: ThreadV2Snapshot | None = None,
     max_items: int = 10,
     post_id: str | None = None,
     full_page_text: bool = False,
@@ -323,8 +432,15 @@ def render(
             raise ValueError("invalid thread snapshot")
         if thread_pages is not None and not isinstance(thread_pages, ThreadPageSnapshot):
             raise ValueError("invalid thread page snapshot")
+        if threads_v2 is not None and not isinstance(threads_v2, ThreadV2Snapshot):
+            raise ValueError("invalid v2 thread snapshot")
+        if threads_v2 is not None and threads_v2.path.parent != bookmarks.path.parent:
+            raise ValueError("mixed storage roots")
         _validate(bookmarks.value)
         subject = bookmarks.value["subject"]["id"]
+        if (threads_v2 is not None and threads_v2.value is not None
+                and threads_v2.value["subject_id"] != subject):
+            raise ValueError("mixed subjects")
         snapshots = ((enrichment, pages, images) + (() if threads is None else (threads,))
                      + (() if thread_pages is None else (thread_pages,)))
         for snapshot in snapshots:
@@ -356,6 +472,8 @@ def render(
             "",
         ]
         thread_section_bytes = 0
+        seen_threads: set[str] = set()
+        v2_document = threads_v2.value if threads_v2 is not None else None
         for number, item in enumerate(items, 1):
             post_id, body = item["id"], item["text"]
             if len(post_id) > 32 or len(body.encode("utf-8")) > _MAX_ITEM_BYTES:
@@ -438,7 +556,17 @@ def render(
                                 included_post["text"] if included_post is not None else None)
 
             thread = thread_rows.get(post_id)
-            if thread is not None:
+            v2_anchors = (v2_document or {}).get("anchors", {}).get(post_id) if v2_document else None
+            if v2_anchors:
+                v2_lines: list[str] = []
+                _render_v2(v2_lines, v2_document, post_id, v2_anchors, seen_threads)
+                if selected_post_id is not None:
+                    section_bytes = sum(len(line.encode("utf-8")) + 1 for line in v2_lines)
+                    if section_bytes > _v2_section_limit(v2_document, v2_anchors):
+                        raise ValueError("oversized v2 thread section")
+                    thread_section_bytes += section_bytes
+                lines.extend(v2_lines)
+            elif thread is not None:
                 thread_lines: list[str] = []
                 _render_thread(thread_lines, thread)
                 if selected_post_id is not None:

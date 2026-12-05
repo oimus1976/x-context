@@ -17,6 +17,7 @@ from .bookmark_store import _timestamp
 OFFICIAL_X_API_ORIGIN = "https://api.x.com"
 _SINGLE_POST_PATH = "/2/tweets/{post_id}"
 _SEARCH_ALL_PATH = "/2/tweets/search/all"
+_SEARCH_RECENT_PATH = "/2/tweets/search/recent"
 _AUTHENTICATED_USER_PATH = "/2/users/me"
 _POST_DETAIL_FIELDS = "conversation_id,created_at,entities,note_post"
 # OpenAPI v2.175 names the long-form field `note_post`; the data dictionary still says
@@ -30,6 +31,7 @@ _MAX_POST_TEXT_BYTES = 32768
 _MAX_NOTE_TEXT_BYTES = 102400
 TEXT_SOURCES = ("note_post", "post_text", "post_text_note_invalid")
 _MAX_SEARCH_QUERY_CHARS = 1024
+_MAX_RECENT_SEARCH_QUERY_CHARS = 512
 
 
 @dataclass(frozen=True, slots=True)
@@ -618,7 +620,7 @@ class PostDetailResult:
 
 @dataclass(frozen=True, slots=True)
 class PostSearchResult:
-    """One-page Full-Archive Search result plus non-canonical safe diagnostics."""
+    """One page of Full-Archive or Recent Search plus non-canonical safe diagnostics."""
 
     posts: tuple[dict, ...] = field(repr=False)
     included_posts: tuple[dict, ...] = field(repr=False)
@@ -626,6 +628,9 @@ class PostSearchResult:
     truncated: bool
     rate_limit: RateLimitMetadata
     requests_attempted: int
+    # Continuation for a caller that has its own page budget. Stage-2 search
+    # does not read this; ``truncated`` stays the one-page signal.
+    next_token: str | None = None
 
 
 def _has_control_chars(value: str) -> bool:
@@ -700,6 +705,9 @@ def _parse_detail_post(obj: object) -> dict:
     created_at = obj.get("created_at")
     if created_at is not None and not _timestamp(created_at):
         raise XApiError("provider_error")
+    reply_user = obj.get("in_reply_to_user_id")
+    if reply_user is not None and not _is_ascii_numeric_user_id(reply_user):
+        raise XApiError("provider_error")
     urls = _parse_post_urls(obj.get("entities"))
     text_source = "post_text"
     note = _parse_note(obj)
@@ -710,7 +718,7 @@ def _parse_detail_post(obj: object) -> dict:
         text = note_text
         text_source = "note_post"
         urls = _merge_urls(urls, note_urls)
-    return {
+    parsed = {
         "id": post_id,
         "text": text,
         "text_source": text_source,
@@ -720,6 +728,11 @@ def _parse_detail_post(obj: object) -> dict:
         "referenced_posts": _parse_post_references(obj),
         "urls": urls,
     }
+    # Absent on stage-2 responses. Adding the key only when X sent it keeps
+    # saved v1 records, which copy a fixed field set, unchanged.
+    if reply_user is not None:
+        parsed["in_reply_to_user_id"] = reply_user
+    return parsed
 
 
 _INVALID_NOTE = object()
@@ -819,14 +832,24 @@ def lookup_post_detail(
     *,
     bearer_token: str | None,
     transport: Transport | None = None,
+    post_fields: str | None = None,
 ) -> PostDetailResult:
-    """Fetch one Post with author/conversation/reference metadata for thread collection."""
+    """Fetch one Post with author/conversation/reference metadata for thread collection.
+
+    ``post_fields`` defaults to the stage-2 field set. Callers that pass another
+    set must keep it free of control characters; the stage-2 request URL is
+    unchanged when the argument is omitted.
+    """
+    fields = _POST_DETAIL_FIELDS if post_fields is None else post_fields
     if not _is_provider_compatible_post_id(post_id):
+        raise XApiError("invalid_input")
+    if (not isinstance(fields, str) or not fields or len(fields) > 300
+            or _has_control_chars(fields)):
         raise XApiError("invalid_input")
     if not _is_safe_bearer_token(bearer_token):
         raise XApiError("configuration_error")
     query = urlencode({
-        "post.fields": _POST_DETAIL_FIELDS,
+        "post.fields": fields,
         "expansions": _POST_DETAIL_EXPANSIONS,
         "user.fields": "username",
     })
@@ -874,28 +897,123 @@ def search_all_posts(
     max_results: int = 20,
     start_time: str | None = None,
     transport: Transport | None = None,
+    sort_order: str | None = None,
+    pagination_token: str | None = None,
+    post_fields: str | None = None,
+    user_fields: str | None = None,
 ) -> PostSearchResult:
-    """Run one bounded Full-Archive Search page without following pagination."""
+    """Run one bounded Full-Archive Search page.
+
+    Optional arguments are omitted from the query when unset, so the stage-2
+    request (no sort, no page token, no extra fields) keeps its URL.
+    Pagination is not followed here; the caller decides whether another page
+    is within its own budget.
+    """
+    return _search_posts(
+        _SEARCH_ALL_PATH,
+        query,
+        max_query_chars=_MAX_SEARCH_QUERY_CHARS,
+        bearer_token=bearer_token,
+        max_results=max_results,
+        start_time=start_time,
+        transport=transport,
+        sort_order=sort_order,
+        pagination_token=pagination_token,
+        post_fields=post_fields,
+        user_fields=user_fields,
+    )
+
+
+def search_recent_posts(
+    query: str,
+    *,
+    bearer_token: str | None,
+    max_results: int = 20,
+    start_time: str | None = None,
+    transport: Transport | None = None,
+    sort_order: str | None = None,
+    pagination_token: str | None = None,
+    post_fields: str | None = None,
+    user_fields: str | None = None,
+) -> PostSearchResult:
+    """Run one bounded Recent Search page (about the last 7 days).
+
+    This does not fall back to Full-Archive Search. The recent-search query
+    limit is 512 characters.
+    """
+    return _search_posts(
+        _SEARCH_RECENT_PATH,
+        query,
+        max_query_chars=_MAX_RECENT_SEARCH_QUERY_CHARS,
+        bearer_token=bearer_token,
+        max_results=max_results,
+        start_time=start_time,
+        transport=transport,
+        sort_order=sort_order,
+        pagination_token=pagination_token,
+        post_fields=post_fields,
+        user_fields=user_fields,
+    )
+
+
+def _search_posts(
+    path: str,
+    query: str,
+    *,
+    max_query_chars: int,
+    bearer_token: str | None,
+    max_results: int,
+    start_time: str | None,
+    transport: Transport | None,
+    sort_order: str | None,
+    pagination_token: str | None,
+    post_fields: str | None,
+    user_fields: str | None,
+) -> PostSearchResult:
+    fields = _POST_DETAIL_FIELDS if post_fields is None else post_fields
     if (not isinstance(query, str) or not query.strip()
-            or len(query) > _MAX_SEARCH_QUERY_CHARS or _has_control_chars(query)):
+            or len(query) > max_query_chars or _has_control_chars(query)):
         raise XApiError("invalid_input")
     if type(max_results) is not int or not 10 <= max_results <= 100:
         raise XApiError("invalid_input")
     if start_time is not None and not _timestamp(start_time):
         raise XApiError("invalid_input")
+    if sort_order is not None and sort_order != "recency":
+        raise XApiError("invalid_input")
+    if pagination_token is not None and (
+        not isinstance(pagination_token, str) or not pagination_token
+        or len(pagination_token) > 512 or _has_control_chars(pagination_token)
+    ):
+        raise XApiError("invalid_input")
+    if (not isinstance(fields, str) or not fields or len(fields) > 300
+            or _has_control_chars(fields)):
+        raise XApiError("invalid_input")
+    if user_fields is not None and (
+        not isinstance(user_fields, str) or not user_fields or len(user_fields) > 100
+        or _has_control_chars(user_fields)
+    ):
+        raise XApiError("invalid_input")
     if not _is_safe_bearer_token(bearer_token):
         raise XApiError("configuration_error")
+    # Insertion order is the stage-2 query order. Extra keys are appended only
+    # when the caller set them.
     params: dict[str, object] = {
         "query": query,
         "max_results": max_results,
-        "post.fields": _POST_DETAIL_FIELDS,
+        "post.fields": fields,
         "expansions": _POST_DETAIL_EXPANSIONS,
     }
+    if user_fields is not None:
+        params["user.fields"] = user_fields
     if start_time is not None:
         params["start_time"] = start_time
+    if sort_order is not None:
+        params["sort_order"] = sort_order
+    if pagination_token is not None:
+        params["next_token"] = pagination_token
     request = HttpRequest(
         method="GET",
-        url=f"{OFFICIAL_X_API_ORIGIN}{_SEARCH_ALL_PATH}?{urlencode(params)}",
+        url=f"{OFFICIAL_X_API_ORIGIN}{path}?{urlencode(params)}",
         headers={
             "Authorization": f"Bearer {bearer_token}",
             "Accept": "application/json",
@@ -958,4 +1076,5 @@ def search_all_posts(
         truncated=next_token is not None,
         rate_limit=rate,
         requests_attempted=1,
+        next_token=next_token if isinstance(next_token, str) else None,
     )
