@@ -1,6 +1,21 @@
 # Project Status
 
-## Current: Issue #83 — Windows `context` output as UTF-8 (2026-11-30, Draft)
+## Current: Issue #80 — opt-in same-author thread collection (v2)
+
+Working branch: `cursor/issue-80-thread-v2-7bbe`, based on `main`
+`a98b202713925c307c8b4cb81f29918d10172a09` (Issue #83 / PR #84 merged).
+Requirement: Issue #80. Contract: `docs/specs/0011-bookmark-thread-collection-v2.md`
+(0009 and 0010 were already used). Risk: `HIGH_IMPACT` with `PRIVATE_DATA`,
+`CREDENTIALS`, and `PLATFORM_DEPENDENT`. The bare stage-2 `thread capture`
+command is unchanged. The new flags walk the author's own replies, choose
+Recent Search, Full-Archive Search, or no search, and write
+`bookmark-threads-v2.json`. Other people's replies are not collected. A refused
+search keeps the walk-up. A rate limit does not replace a saved v2 file.
+`--from-saved` batch collection is not in this change. Tests use a fake
+transport only. Real X API access, billing, and the owner's bookmark files
+are not exercised. Ready and merge are human-final.
+
+## Historical: Issue #83 — Windows `context` output as UTF-8 (2026-11-30, Draft)
 
 Working branch: `issue-83-windows-context-utf8`, based on GitHub `main`
 `048c144aca93ce22472d8c96491b557998bd82f3` (PR #82 merged). Requirement and

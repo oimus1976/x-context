@@ -1,5 +1,14 @@
 # Changelog
 
+## Issue #80 — opt-in same-author thread collection (v2)
+
+- Add an opt-in extension of `thread capture` (SPEC-0011). The bare stage-2 command still performs one Post Lookup and one Full-Archive Search page and still writes only `bookmark-threads-v1.json`.
+- With `--search-scope`, `--max-walkup-requests`, `--max-search-pages`, `--seed`, or `--plan`, follow the bookmarked author's own `replied_to` posts in the same conversation. Do not collect other people's replies. Walk-up is at most 10 lookups (default 3). Search is at most 3 pages (default 1) of Recent Search or Full-Archive Search, with `sort_order=recency`, and Full-Archive pages are at least 1.1 seconds apart. There is no retry and no silent switch to the other search endpoint.
+- `--search-scope auto` chooses from a `created_at` already on disk and the clock, before any request. `--plan` prints a worst-case request and cost estimate and does not use the network. A refused or spend-capped search keeps the walk-up. A rate limit keeps the previous v2 file.
+- Persist by Post ID in a new `bookmark-threads-v2.json`. Posts already saved are not deleted. A contradictory `replied_to` link fails closed. v1 is imported once and then only read; a later change to v1 blocks the next v2 save. `bookmarks-v1.json` and the other sidecars are not modified.
+- `context --include-saved-details` shows the v2 thread for a bookmark that has one, including position labels, completeness, and a note when Recent Search did not cover the whole conversation. A thread already shown for another bookmark in the same view is not repeated.
+- Add synthetic fake-transport tests (`tests/test_bookmark_threads_v2.py`). Real X API calls, billing, and real local bookmark files are not exercised.
+
 ## Issue #83 — Windows `context` output as UTF-8 (Draft)
 
 - `context` writes the process stdout as UTF-8 without BOM and with LF line endings, bypassing the locale encoding (e.g. cp932) and CRLF translation of a piped/redirected Windows stdout (SPEC-0010). Previously every `context` view failed with `UnicodeEncodeError` (traceback, exit 1) under cp932 because of the header's em dash.
