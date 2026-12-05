@@ -620,6 +620,84 @@ class BookmarkThreadV2Tests(unittest.TestCase):
         self.assertEqual(refused.requests, [])
         self.assertFalse(self.v2_store.exists())
 
+    def test_auto_capture_uses_the_same_v1_timestamp_as_plan(self) -> None:
+        body = post("103", "bookmarked root", "2026-11-07T00:00:00Z", conv="103")
+        out, err = io.StringIO(), io.StringIO()
+        rc = cli.main(
+            ["thread", "capture", "--post-id", "103", "--confirm-network-request"],
+            environ=self.env, transport=FakeThreadTransport([lookup(body), search([])]),
+            stdout=out, stderr=err,
+        )
+        self.assertEqual(rc, 0, err.getvalue())
+        self.assertFalse(self.v2_store.exists())
+        rc, plan_out, plan_err = self.run_cli(
+            ["thread", "capture", "--post-id", "103", "--plan", "--search-scope", "auto"],
+            transport=FakeThreadTransport([]),
+        )
+        self.assertEqual((rc, plan_err), (0, ""))
+        self.assertEqual(json.loads(plan_out)["search_scope"], "recent")
+        transport = FakeThreadTransport([lookup(body), search([])])
+        rc, out_text, err_text = self.run_cli(
+            ["thread", "capture", "--post-id", "103", "--confirm-network-request", "--search-scope", "auto"],
+            transport=transport,
+        )
+        self.assertEqual(rc, 0, err_text)
+        self.assertEqual(
+            [urlsplit(req.url).path for req in transport.requests],
+            ["/2/tweets/103", "/2/tweets/search/recent"],
+        )
+        self.assertEqual(json.loads(out_text)["seeds"][0]["search_scope_used"], "recent")
+
+    def test_later_lookup_fills_missing_author_and_conversation(self) -> None:
+        bare = json_reply(200, {
+            "data": {"id": "103", "text": "identity later", "created_at": STAMP},
+            "includes": {"users": [], "posts": []},
+        })
+        rc, _out, err = self.run_cli(
+            ["thread", "capture", "--post-id", "103", "--confirm-network-request",
+             "--search-scope", "none", "--max-walkup-requests", "0"],
+            transport=FakeThreadTransport([bare]),
+        )
+        self.assertEqual(rc, 0, err)
+        saved = json.loads(self.v2_store.read_text(encoding="utf-8"))
+        self.assertIsNone(saved["posts"]["103"]["author_id"])
+        self.assertIsNone(saved["posts"]["103"]["conversation_id"])
+        complete = lookup(post("103", "identity later", STAMP, conv="103"))
+        rc, _out, err = self.run_cli(
+            ["thread", "capture", "--post-id", "103", "--confirm-network-request",
+             "--search-scope", "none", "--max-walkup-requests", "0"],
+            transport=FakeThreadTransport([complete]),
+        )
+        self.assertEqual(rc, 0, err)
+        saved = json.loads(self.v2_store.read_text(encoding="utf-8"))
+        self.assertEqual(saved["posts"]["103"]["author_id"], AUTHOR)
+        self.assertEqual(saved["posts"]["103"]["conversation_id"], "103")
+        self.assertIn("103", saved["threads"]["103:7"]["ordered_post_ids"])
+
+    def test_one_post_can_be_both_a_reply_parent_and_a_quote(self) -> None:
+        other = post("888", "other author", "2026-10-01T00:02:00Z", conv="888", author="8")
+        users = [{"id": AUTHOR, "username": USERNAME}, {"id": "8", "username": "syn_other"}]
+        reply = post("103", "replies outward", "2026-10-01T00:03:00Z", "888", conv="103")
+        rc, _out, err = self.run_cli(
+            ["thread", "capture", "--post-id", "103", "--confirm-network-request",
+             "--search-scope", "none", "--max-walkup-requests", "1"],
+            transport=FakeThreadTransport([lookup(reply, includes=[other], users=users)]),
+        )
+        self.assertEqual(rc, 0, err)
+        quoting = post("102", "quotes the other", "2026-10-02T00:00:00Z", conv="102")
+        quoting["referenced_posts"] = [{"type": "quoted", "id": "888"}]
+        rc, _out, err = self.run_cli(
+            ["thread", "capture", "--post-id", "102", "--confirm-network-request",
+             "--search-scope", "none", "--max-walkup-requests", "0"],
+            transport=FakeThreadTransport([lookup(quoting, includes=[other], users=users)]),
+        )
+        self.assertEqual(rc, 0, err)
+        saved = json.loads(self.v2_store.read_text(encoding="utf-8"))
+        self.assertEqual(saved["referenced_posts"]["888:replied_to"]["relation"], "replied_to")
+        self.assertEqual(saved["referenced_posts"]["888:quoted"]["relation"], "quoted")
+        self.assertIn("103", saved["referenced_posts"]["888:replied_to"]["from_post_ids"])
+        self.assertIn("102", saved["referenced_posts"]["888:quoted"]["from_post_ids"])
+
     def test_stage2_command_still_writes_only_v1(self) -> None:
         body = post("103", "bookmarked root", "2026-10-01T00:00:00Z", conv="103")
         transport = FakeThreadTransport([lookup(body), search([])])

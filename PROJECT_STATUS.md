@@ -11,7 +11,10 @@ command is unchanged. The new flags walk the author's own replies, choose
 Recent Search, Full-Archive Search, or no search, and write
 `bookmark-threads-v2.json`. Other people's replies are not collected. A refused
 search keeps the walk-up. A rate limit does not replace a saved v2 file.
-`--from-saved` batch collection is not in this change. Tests use a fake
+`--from-saved` batch collection is not in this change. Review fixes on the
+same branch: `auto` capture reads a saved v1 timestamp the same way `--plan`
+does; a later lookup may fill a blank author or conversation id; one referenced
+post may be both a reply parent and a quote. Tests use a fake
 transport only. Real X API access, billing, and the owner's bookmark files
 are not exercised. Ready and merge are human-final.
 

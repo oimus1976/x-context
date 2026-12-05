@@ -379,7 +379,7 @@ def _render_v2(lines: list[str], document: dict, bookmark_id: str, anchors: list
         ]
         if external:
             lines.extend(["", "#### External references (not this author's self-thread)"])
-            for ref in sorted(external, key=lambda item: int(item["id"])):
+            for ref in sorted(external, key=lambda item: (int(item["id"]), item["relation"])):
                 lines.extend([
                     "",
                     f"##### External {ref['id']} ({ref['relation']})",

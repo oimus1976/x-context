@@ -59,10 +59,12 @@ Defaults when a v2 flag is set and another is omitted: scope `auto`, seed
    There is no retry.
 5. `auto` is decided before any request, from a `created_at` already stored
    for the conversation root (or the target when the root is unknown) and the
-   clock. Younger than 7 days selects `recent`. Otherwise `all` only when
+   clock. A v1 thread record counts the same way `--plan` counts it. Younger
+   than 7 days selects `recent`. Otherwise `all` only when
    `X_CONTEXT_FULL_ARCHIVE_SEARCH` is exactly `1`; otherwise `none`. The first
-   capture of a bookmark with no stored `created_at` therefore does not search
-   unless the caller passes `recent` or `all`, or sets that variable.
+   capture of a bookmark with no stored `created_at` in v1 or v2 therefore
+   does not search unless the caller passes `recent` or `all`, or sets that
+   variable.
 6. Recent Search of a conversation whose root is 7 days old or older, or whose
    root time is unknown, records `partial_search_window` and does not send
    `start_time`. The Markdown says the view is limited to that window.
@@ -82,7 +84,11 @@ by ID and are not removed when a later response omits them
 A new non-empty `replied_to_id`, `author_id`, or `conversation_id` that
 disagrees with the stored value fails closed and leaves the file unchanged.
 Anchors record which bookmark pointed at which thread. The same thread shown
-for a second bookmark in one `context` view is not repeated.
+for a second bookmark in one `context` view is not repeated. A referenced
+post is stored once per relationship (`<post id>:<relation>`), so the same
+post may be a reply parent of one Post and a quote of another. A blank
+`author_id` or `conversation_id` can be filled by a later lookup. A different
+non-empty value is still rejected.
 
 On the first v2 save, a valid v1 file is copied in with source `migrated_v1`.
 v1 is not written. Its SHA-256 is stored. A later byte change to v1 blocks the

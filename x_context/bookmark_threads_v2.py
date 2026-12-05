@@ -665,13 +665,14 @@ def _collect_seed(
         observed_posts[pid] = _observed_post(post, pool.sources.get(pid, set()), users)
     referenced = {}
     for ref in record["referenced_posts"]:
-        current = referenced.get(ref["id"])
-        if current is not None and current["relation"] == ref["relation"]:
+        # One post can be a reply parent of one Post and a quote of another.
+        # The key keeps both edges instead of treating the second as a conflict.
+        ref_key = _reference_key(ref["id"], ref["relation"])
+        current = referenced.get(ref_key)
+        if current is not None:
             current["from_post_ids"] = sorted(set(current["from_post_ids"]) | {ref["from_post_id"]}, key=int)
             continue
-        if current is not None:
-            continue
-        referenced[ref["id"]] = {
+        referenced[ref_key] = {
             "id": ref["id"],
             "relation": ref["relation"],
             "from_post_ids": [ref["from_post_id"]],
@@ -760,6 +761,7 @@ def collect(
     full_archive_enabled: bool,
     now: str,
     stored_posts: dict | None,
+    v1_value: dict | None = None,
     transport: Transport | None = None,
     retrieved_at: str | None = None,
     sleep=None,
@@ -784,9 +786,10 @@ def collect(
     last_search_all_at: list[float | None] = [None]
     stored = stored_posts or {}
     for target_id, seed_role, relation in seeds:
-        created = local_created_at({"posts": stored}, None, target_id) if requested_scope == "auto" else None
-        # ``stored`` is the v2 posts map. ``local_created_at`` also accepts a
-        # whole document; wrapping it keeps one lookup helper.
+        # Same evidence as ``--plan``: a v1 thread timestamp counts when v2
+        # does not yet have this post. Otherwise the plan can promise Recent
+        # Search and the capture then searches nothing.
+        created = local_created_at({"posts": stored}, v1_value, target_id) if requested_scope == "auto" else None
         if requested_scope == "auto":
             resolved = decide_search_scope(created, now, full_archive_enabled=full_archive_enabled)
         else:
@@ -825,6 +828,10 @@ def collect(
     return CollectResult(tuple(observations), terminal, stats)
 
 
+def _reference_key(post_id: str, relation: str) -> str:
+    return f"{post_id}:{relation}"
+
+
 def _conflict(old: dict, new: dict, key: str) -> bool:
     return bool(old.get(key) and new.get(key) and old[key] != new[key])
 
@@ -847,8 +854,10 @@ def _merge_post(existing: dict | None, observed: dict, stamp: str) -> dict:
             merged[key] = copy.deepcopy(observed[key])
     if observed.get("author_username"):
         merged["author_username"] = observed["author_username"]
-    if not merged.get("replied_to_id"):
-        merged["replied_to_id"] = observed.get("replied_to_id")
+    # A missing identity is not a conflict. A later lookup may learn it.
+    for key in ("replied_to_id", "author_id", "conversation_id"):
+        if not merged.get(key):
+            merged[key] = observed.get(key)
     merged["sources"] = sorted(set(existing.get("sources") or ()) | set(sources))
     merged["first_observed_at"] = existing["first_observed_at"]
     merged["last_observed_at"] = stamp
@@ -897,8 +906,9 @@ def _import_v1(document: dict, v1_value: dict) -> None:
                 document["posts"][post["id"]]["sources"] = sorted(
                     set(document["posts"][post["id"]]["sources"]) | {"migrated_v1"})
         for ref in record["referenced_posts"]:
-            document["referenced_posts"][ref["id"]] = _merge_reference(
-                document["referenced_posts"].get(ref["id"]),
+            ref_key = _reference_key(ref["id"], ref["relation"])
+            document["referenced_posts"][ref_key] = _merge_reference(
+                document["referenced_posts"].get(ref_key),
                 {
                     "id": ref["id"],
                     "relation": ref["relation"],
@@ -1298,6 +1308,7 @@ def _valid_document(value: object) -> bool:
         if any(not _valid_anchor(row, threads) for row in rows):
             return False
     for key, ref in refs.items():
-        if not isinstance(ref, dict) or key != ref.get("id") or not _valid_reference(ref):
+        if (not isinstance(ref, dict) or key != _reference_key(str(ref.get("id")), str(ref.get("relation")))
+                or not _valid_reference(ref)):
             return False
     return True

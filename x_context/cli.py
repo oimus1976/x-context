@@ -450,6 +450,7 @@ def _run_thread_capture_v2(
             full_archive_enabled=archive,
             now=now,
             stored_posts=stored_posts,
+            v1_value=v1_snapshot.value,
             transport=transport,
             retrieved_at=now,
         )

@@ -8,6 +8,7 @@
 - Persist by Post ID in a new `bookmark-threads-v2.json`. Posts already saved are not deleted. A contradictory `replied_to` link fails closed. v1 is imported once and then only read; a later change to v1 blocks the next v2 save. `bookmarks-v1.json` and the other sidecars are not modified.
 - `context --include-saved-details` shows the v2 thread for a bookmark that has one, including position labels, completeness, and a note when Recent Search did not cover the whole conversation. A thread already shown for another bookmark in the same view is not repeated.
 - Add synthetic fake-transport tests (`tests/test_bookmark_threads_v2.py`). Real X API calls, billing, and real local bookmark files are not exercised.
+- Codex review on the first head: `auto` capture now uses a saved v1 `created_at` the same way `--plan` does; a later lookup can fill a blank `author_id` or `conversation_id`; one referenced post may be both a reply parent and a quote. Conflicting non-empty links are still rejected.
 
 ## Issue #83 — Windows `context` output as UTF-8 (Draft)
 
