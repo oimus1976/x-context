@@ -41,6 +41,12 @@
 - The body keeps three headings: the poster's unverified claim, `【AI】解釈` as `not_generated`, and `【本人】判断：未記録`. Default text is 280 characters.
 - Refuses `INDEX.md`, `keywords.md`, `open-loops.md`, and Context index names. No X or Google call.
 
+## Digest sync without assistant credits
+
+- ADR-0008 splits the three Drive digests. x-context and `rclone` can write and upload bookmark files. Narrative summaries, the weekly AI-news digest, and the daily AI-dev digest still need an assistant or another model.
+- `scripts/drive_digest_sync.py --plan` prints an `rclone copy` and does not call Google, print a credential, or install a schedule.
+- Issues #60 and #62 are not the digest path. #65 and PR #69 stay the one-time synthetic recovery reconciliation, not an uploader.
+
 ## Issue #80 — `--from-saved` batch
 
 - `thread capture --from-saved` collects saved bookmarks that have no thread record yet, up to `--max-bookmarks` (default 5, max 25) and `--max-requests` (default 20, max 100).
