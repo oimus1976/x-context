@@ -19,6 +19,13 @@
 - The body keeps three headings: the poster's unverified claim, `【AI】解釈` as `not_generated`, and `【本人】判断：未記録`. Default text is 280 characters.
 - Refuses `INDEX.md`, `keywords.md`, `open-loops.md`, and Context index names. No X or Google call.
 
+## Issue #80 — `--from-saved` batch
+
+- `thread capture --from-saved` collects saved bookmarks that have no thread record yet, up to `--max-bookmarks` (default 5, max 25) and `--max-requests` (default 20, max 100).
+- The cap uses the worst-case request count, so a run never starts a bookmark that could exceed it. The remainder is `not_attempted`.
+- A 429 stops the batch with no retry. Bookmarks already saved stay saved.
+- `--plan` prints one local estimate per selected bookmark and makes no request. `--only-missing` is the default selection. `--refresh-partial` re-collects bookmarks that already have a v2 thread. The two selection flags cannot be combined. `--post-id` cannot be combined with `--from-saved`.
+
 ## Issue #80 — opt-in same-author thread collection (v2)
 
 - Add an opt-in extension of `thread capture` (SPEC-0011). The bare stage-2 command still performs one Post Lookup and one Full-Archive Search page and still writes only `bookmark-threads-v1.json`.

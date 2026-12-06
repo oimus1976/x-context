@@ -1,5 +1,21 @@
 # Project Status
 
+## Current: Issue #80 — `--from-saved` batch
+
+Working branch: `cursor/issue-80-from-saved-7bbe`, based on `main`
+`4c3e2203d817bfc21639c6517890372b679c37f0` (Issue #80 v2 / PR #85 merged).
+Requirement: Issue #80 §4. Contract: `docs/specs/0011-bookmark-thread-collection-v2.md`
+(batch section). Risk: `HIGH_IMPACT` with `PRIVATE_DATA`, `CREDENTIALS`,
+`PLATFORM_DEPENDENT`, and a larger request/cost surface than one bookmark.
+`thread capture --from-saved` selects saved bookmarks in store order
+(`--only-missing` by default, or `--refresh-partial`), stops before a bookmark
+whose worst-case request count would pass `--max-requests`, records the rest
+as `not_attempted`, and stops the batch on 429 without retry. `--plan` prints
+one local estimate per seed and makes no request. The single-bookmark v2
+command and the bare stage-2 command are unchanged. Tests use a fake transport
+only. Real X API access, billing, and the owner's bookmark files are not
+exercised. Ready and merge are human-final.
+
 ## Current: ADR-0007 — real-data gate for AI-Knowledge (documentation)
 
 Working branch records the owner's 2026-11-27 decision, confirmed 2026-12-06,
@@ -20,8 +36,8 @@ command is unchanged. The new flags walk the author's own replies, choose
 Recent Search, Full-Archive Search, or no search, and write
 `bookmark-threads-v2.json`. Other people's replies are not collected. A refused
 search keeps the walk-up. A rate limit does not replace a saved v2 file.
-`--from-saved` batch collection is not in this change. Review fixes on the
-same branch: `auto` capture reads a saved v1 timestamp the same way `--plan`
+`--from-saved` batch collection is not in this change. Review fixes on
+the same branch: `auto` capture reads a saved v1 timestamp the same way `--plan`
 does; a later lookup may fill a blank author or conversation id; one referenced
 post may be both a reply parent and a quote. Tests use a fake
 transport only. Real X API access, billing, and the owner's bookmark files

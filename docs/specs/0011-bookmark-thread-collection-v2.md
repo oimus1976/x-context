@@ -108,9 +108,25 @@ included, because those requests will not be made. Post reads are priced at
 $0.005 and user reads at $0.010. Overlap is not subtracted. The figure is not
 an invoice.
 
+## Batch (`--from-saved`)
+
+```text
+thread capture --from-saved [--max-bookmarks 1..25] [--max-requests 1..100]
+    [--only-missing | --refresh-partial] [--plan | --confirm-network-request]
+```
+
+Defaults: 5 bookmarks and 20 requests. `--only-missing` is the default
+selection: bookmarks with neither a v1 record nor a v2 anchor. Passing both
+selection flags is rejected. `--refresh-partial` selects bookmarks that
+already have a v2 thread. A bookmark is not started when its worst-case
+request count would pass `--max-requests`; it and the rest are `not_attempted`.
+The cap is counted from those worst-case figures, so a cheap first bookmark
+cannot start a later one that might exceed the cap. A 429 stops the batch,
+does not retry, and keeps bookmarks already saved. `--post-id` cannot be
+combined with `--from-saved`.
+
 ## Out of this slice
 
-- `--from-saved` batch collection and its `not_attempted` counts.
 - `thread withdraw`.
 - Replacing the stage-2 default with v2.
 - Real X API calls, billing, and the owner's bookmark files.
