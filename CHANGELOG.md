@@ -18,6 +18,12 @@
 - `export` keeps saved URL metadata, the quoted post, and the same-author thread inside `## 【外部】`, each with a source label. It does not fetch a page and it does not put that text under `## 【AI】` or `## 【本人】`.
 - Missing sidecars leave the previous export body unchanged. No new X request.
 
+## AI theme file
+
+- `themes --input <export dir> --output <new file>` groups `kb-x-bookmark-*.md` files. The default grouper is offline: the first hashtag, otherwise `unthemed`.
+- The written file uses the knowledge-base frontmatter with `verification_status: unverified` and `approval_status: pending`. Its body is `## 【AI】テーマ` plus links to the source files. It does not copy post text or the owner-judgment section.
+- Tests pass another grouper without a network call. No paid model runs in CI.
+
 ## ADR-0007 — real-data gate for AI-Knowledge
 
 - Record the owner's 2026-11-27 approval, confirmed again on 2026-12-06, lifting G1–G3 for his own data destined for the Google Drive `AI-Knowledge` folder (PARA).
