@@ -89,7 +89,10 @@ class BookmarkStoreTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([r.method for r in requests], ['GET', 'GET'])
         self.assertEqual([urlsplit(r.url).path for r in requests], ['/2/users/me', '/2/users/90001/bookmarks'])
-        self.assertEqual(parse_qs(urlsplit(requests[1].url).query), {'max_results': ['1'], 'pagination_token': ['synthetic-input-cursor']})
+        self.assertEqual(parse_qs(urlsplit(requests[1].url).query), {
+            'max_results': ['1'], 'pagination_token': ['synthetic-input-cursor'],
+            'post.fields': ['author_id'],
+        })
         self.assertEqual(json.loads(err.getvalue())['provider_requests_attempted'], 2)
         self.assertEqual(json.loads(out.getvalue())['page']['next_token'], 'synthetic-output-cursor')
         for secret in ('synthetic-access-secret', 'synthetic-input-cursor', 'synthetic-output-cursor', 'synthetic-raw-secret', 'ignored'):

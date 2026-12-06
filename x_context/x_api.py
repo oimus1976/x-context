@@ -450,6 +450,9 @@ class BookmarksLookupResult(CollectionLookupResult):
     """Canonical output plus optional private, non-canonical metadata."""
 
     enrichment: tuple[dict, ...] = field(default_factory=tuple, repr=False)
+    # Parallel to envelope items. None means this call did not ask for authors.
+    # A tuple entry is None when X omitted author_id for that Post.
+    author_ids: tuple[str | None, ...] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -465,12 +468,12 @@ class PostsLookupResult(CollectionLookupResult):
 def lookup_bookmarks(
     *, user_access_token: str | None, max_results: int = 25,
     page_token: str | None = None, transport: Transport | None = None,
-    include_context: bool = False,
+    include_context: bool = False, include_author: bool = False,
 ) -> BookmarksLookupResult:
     """Resolve the user, bind the target, and fetch exactly one bookmark page."""
     return _lookup_collection("bookmarks", user_access_token=user_access_token,
                               max_results=max_results, page_token=page_token, transport=transport,
-                              include_context=include_context)
+                              include_context=include_context, include_author=include_author)
 
 
 def lookup_likes(
@@ -494,7 +497,7 @@ def lookup_posts(
 def _lookup_collection(
     operation: str, *, user_access_token: str | None, max_results: int,
     page_token: str | None, transport: Transport | None,
-    include_context: bool = False,
+    include_context: bool = False, include_author: bool = False,
 ) -> BookmarksLookupResult | LikesLookupResult | PostsLookupResult:
     # Closed operation mapping: callers cannot supply an endpoint or target user.
     if operation == "bookmarks":
@@ -509,6 +512,8 @@ def _lookup_collection(
     if type(max_results) is not int or not min_results <= max_results <= 100:
         raise XApiError("invalid_input")
     if type(include_context) is not bool or (include_context and operation != "bookmarks"):
+        raise XApiError("invalid_input")
+    if type(include_author) is not bool or (include_author and operation != "bookmarks"):
         raise XApiError("invalid_input")
     if page_token is not None and (
         not isinstance(page_token, str) or not page_token or any(ord(c) < 32 or ord(c) == 127 for c in page_token)
@@ -540,12 +545,18 @@ def _lookup_collection(
         exc.subject_rate_limit = resolution.rate_limit
         raise
     query = {"max_results": max_results}
+    post_fields: list[str] = []
     if include_context:
         # Exact bookmark endpoint names (not generic tweet.fields syntax).
         # One authenticated bookmark GET; no additional expansion calls.
-        query["post.fields"] = "entities,attachments,card_uri"
+        post_fields.extend(("entities", "attachments", "card_uri"))
         query["expansions"] = "attachments.media_keys,referenced_posts"
         query["media.fields"] = "media_key,type,url,preview_image_url,alt_text"
+    if include_author:
+        # Same bookmark GET. author_id is a post field, not a second endpoint.
+        post_fields.append("author_id")
+    if post_fields:
+        query["post.fields"] = ",".join(post_fields)
     if operation == "posts":
         query["exclude"] = "retweets"
     if page_token is not None:
@@ -583,6 +594,7 @@ def _lookup_collection(
             raise XApiError("provider_error")
         items = []
         enrichments = []
+        author_ids: list[str | None] = []
         includes = payload.get("includes", {}) if include_context else {}
         if not isinstance(includes, dict):
             raise XApiError("provider_error")
@@ -590,6 +602,11 @@ def _lookup_collection(
             if not isinstance(post, dict) or not _is_provider_compatible_post_id(post.get("id")) or not isinstance(post.get("text"), str):
                 raise XApiError("provider_error")
             items.append(CanonicalPost(post["id"], post["text"]))
+            if include_author:
+                author_id = post.get("author_id")
+                if author_id is not None and not _is_ascii_numeric_user_id(author_id):
+                    raise XApiError("provider_error")
+                author_ids.append(author_id if isinstance(author_id, str) else None)
             if include_context:
                 enrichments.append(capture_bookmark_metadata(post, includes))
         envelope = CanonicalEnvelope(operation, datetime.now(timezone.utc), resolution.subject,
@@ -601,9 +618,12 @@ def _lookup_collection(
                             rate_limit=rate, requests_attempted=attempted)
         failure.subject_rate_limit = resolution.rate_limit
         raise failure from None
-    if include_context:
-        return BookmarksLookupResult(envelope, resolution.rate_limit, rate, attempted, max_results,
-                                     enrichment=tuple(enrichments))
+    if include_context or include_author:
+        return BookmarksLookupResult(
+            envelope, resolution.rate_limit, rate, attempted, max_results,
+            enrichment=tuple(enrichments),
+            author_ids=tuple(author_ids) if include_author else None,
+        )
     return result_type(envelope, resolution.rate_limit, rate, attempted, max_results)
 
 
