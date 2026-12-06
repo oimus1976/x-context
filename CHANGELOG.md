@@ -1,5 +1,12 @@
 # Changelog
 
+## Live-run plan (preparation only)
+
+- `live-run --max-bookmarks N --max-requests N --output DIR` prints the bookmarks that would start, the reserved request count, the worst-case USD, and the output directory. It makes no X request.
+- Prices are the Issue #80 figures recorded 2026-11-27: $0.005 per Post resource and $0.010 per User resource. Re-check current X documentation before a live run. The figure is not an invoice.
+- Without `--confirm-live-run` the command exits 2. That flag is a per-run switch, not the owner's approval of count, cap, cost, and save location, and it does not close Issue #80.
+- See `docs/runbooks/first-live-small-run.md`.
+
 ## Bookmark author label
 
 - `bookmarks save` asks for `author_id` on the existing bookmark GET. No new endpoint. Plain `bookmarks` stdout stays `id` and `text`.
