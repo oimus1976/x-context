@@ -1,5 +1,11 @@
 # Changelog
 
+## Bookmark author label
+
+- `bookmarks save` asks for `author_id` on the existing bookmark GET. No new endpoint. Plain `bookmarks` stdout stays `id` and `text`.
+- The store item may include `author_id`. Rows saved before this field omit it. A later save can fill a missing author. A different non-empty author fails closed and leaves the file unchanged.
+- `context` prints `author_not_stored`, `authenticated_subject (the authenticated user's own text)`, or `external_author (another person's text that the user bookmarked)`.
+
 ## ADR-0007 — real-data gate for AI-Knowledge
 
 - Record the owner's 2026-11-27 approval, confirmed again on 2026-12-06, lifting G1–G3 for his own data destined for the Google Drive `AI-Knowledge` folder (PARA).
@@ -11,6 +17,12 @@
 
 - Add `docs/specs/0012-bounded-list-or-user-feed.md`. It bounds one later read of either one list's posts or one user's posts. It does not choose which, and it adds no command, store, or network call.
 - The endpoint, authorization scope, page size, and price are each marked "to be re-checked". SPEC-0000 points at this document. SPEC-0006 still covers the authenticated user's own posts.
+
+## Offline PARA bookmark export
+
+- Add `export --output <dir> [--full-text]`. It writes `kb-x-bookmark-<post id>-<YYYYMMDD>.md` and `exported-post-ids-v1.json`. A second run skips ids already in the ledger.
+- The body keeps three headings: the poster's unverified claim, `【AI】解釈` as `not_generated`, and `【本人】判断：未記録`. Default text is 280 characters.
+- Refuses `INDEX.md`, `keywords.md`, `open-loops.md`, and Context index names. No X or Google call.
 
 ## Issue #80 — opt-in same-author thread collection (v2)
 

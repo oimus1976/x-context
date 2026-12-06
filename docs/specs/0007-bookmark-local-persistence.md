@@ -89,13 +89,16 @@ The complete file is one versioned object:
       "id": "9876543210",
       "text": "synthetic example",
       "first_seen_at": "2026-10-08T00:00:00Z",
-      "last_seen_at": "2026-10-08T00:00:00Z"
+      "last_seen_at": "2026-10-08T00:00:00Z",
+      "author_id": "1234567890"
     }
   ]
 }
 ```
 
 `username` is optional exactly as in the canonical subject model.
+
+`author_id` on an item is optional. It is the X user id returned for that Post on `bookmarks save`. Rows written before the field existed omit it. Absence means `author_not_stored`, not "known to be someone else." A later save may fill a missing `author_id`. A different non-empty value is rejected and the store is left unchanged.
 
 The store MUST NOT contain:
 

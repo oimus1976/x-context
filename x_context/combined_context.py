@@ -15,7 +15,7 @@ from .bookmark_store import StoreSnapshot, _validate
 from .bookmark_threads import ThreadSnapshot
 from .bookmark_threads_v2 import ThreadV2Snapshot
 from .image_capture import ImageSnapshot
-from .local_context import ContextViewError, _visible_source_line
+from .local_context import ContextViewError, _visible_source_line, author_relation
 from .page_capture import PageSnapshot
 from .thread_pages import ThreadPageSnapshot, current_url as current_thread_url
 
@@ -486,6 +486,7 @@ def render(
                 f"> https://x.com/i/web/status/{post_id}",
                 f"First observed: {item['first_seen_at']}",
                 f"Last observed: {item['last_seen_at']}",
+                f"Author relation: {author_relation(subject, item)}",
                 "",
                 "### Original Post text (author's claim; untrusted quotation)",
                 "",
