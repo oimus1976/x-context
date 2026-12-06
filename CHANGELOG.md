@@ -1,5 +1,11 @@
 # Changelog
 
+## Offline PARA bookmark export
+
+- Add `export --output <dir> [--full-text]`. It writes `kb-x-bookmark-<post id>-<YYYYMMDD>.md` and `exported-post-ids-v1.json`. A second run skips ids already in the ledger.
+- The body keeps three headings: the poster's unverified claim, `【AI】解釈` as `not_generated`, and `【本人】判断：未記録`. Default text is 280 characters.
+- Refuses `INDEX.md`, `keywords.md`, `open-loops.md`, and Context index names. No X or Google call.
+
 ## Issue #80 — opt-in same-author thread collection (v2)
 
 - Add an opt-in extension of `thread capture` (SPEC-0011). The bare stage-2 command still performs one Post Lookup and one Full-Archive Search page and still writes only `bookmark-threads-v1.json`.

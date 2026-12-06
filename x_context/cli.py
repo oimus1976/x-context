@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Callable, Mapping, TextIO
 
 from .bookmark_store import BookmarkStoreError, preflight as bookmark_preflight, save as save_bookmarks
@@ -19,6 +20,7 @@ from . import image_capture
 from . import bookmark_enrichment
 from . import bookmark_threads
 from . import bookmark_threads_v2
+from . import kb_export
 
 from .credential_lifecycle import (
     Clock,
@@ -114,6 +116,11 @@ def _build_parser() -> argparse.ArgumentParser:
                                 help="only with --include-saved-details --post-id: show saved thread "
                                      "page text in full (offline, read-only); at most 262144 excerpt "
                                      "characters in total across pages, then source and state only")
+    export_parser = subparsers.add_parser("export", add_help=True, allow_abbrev=False)
+    export_parser.add_argument("--output", required=True,
+                               help="existing directory for kb-x-bookmark-<id>-<YYYYMMDD>.md files")
+    export_parser.add_argument("--full-text", action="store_true",
+                               help="write the full saved post text; default is a 280-character excerpt")
     auth_parser = subparsers.add_parser("auth", add_help=True, allow_abbrev=False)
     auth_subparsers = auth_parser.add_subparsers(dest="auth_command", required=True)
     auth_subparsers.add_parser("login", add_help=True, allow_abbrev=False)
@@ -834,6 +841,30 @@ def main(
             stdout=selected_stdout,
             stderr=selected_stderr,
         )
+
+    if args.command == "export":
+        # Offline files only. No X API, no Google API, no credential load.
+        try:
+            snapshot = bookmark_preflight(selected_environ)
+            counts = kb_export.export_store(
+                snapshot, Path(args.output), full_text=args.full_text)
+        except BookmarkStoreError as exc:
+            category = exc.category
+        except kb_export.ExportError as exc:
+            category = exc.category
+        except Exception:
+            category = "storage_error"
+        else:
+            _write_json_line(selected_stdout, {
+                "operation": "export", "exported": counts["exported"],
+                "skipped": counts["skipped"], "full_text": args.full_text,
+            })
+            return 0
+        _write_json_line(selected_stderr, {
+            "diagnostic": "error", "operation": "export",
+            "error_category": category, "provider_requests_attempted": 0,
+        })
+        return 2
 
     if args.command == "context":
         # Explicit local-only display: no credentials, provider request or write.
