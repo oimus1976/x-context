@@ -88,6 +88,10 @@ def _build_parser() -> argparse.ArgumentParser:
     page_command.add_argument("--source-post-id", default=None,
                               help="saved thread Post ID (Issue #77): capture its saved URL")
     page_command.add_argument("--confirm-network-request", action="store_true")
+    # M5. Fixture loop. Registered beside image so it does not sit on a later command.
+    loop_parser = subparsers.add_parser("loop-demo", add_help=True, allow_abbrev=False)
+    loop_parser.add_argument("--fixture", required=True, help="JSON list of synthetic bookmarks")
+    loop_parser.add_argument("--output", required=True, help="existing directory for the loop files")
     image_parser = subparsers.add_parser("image", add_help=True, allow_abbrev=False)
     image_commands = image_parser.add_subparsers(dest="image_action", required=True)
     image_command = image_commands.add_parser("capture", allow_abbrev=False)
@@ -125,10 +129,6 @@ def _build_parser() -> argparse.ArgumentParser:
                                 help="only with --include-saved-details --post-id: show saved thread "
                                      "page text in full (offline, read-only); at most 262144 excerpt "
                                      "characters in total across pages, then source and state only")
-    # M5. Fixture loop. No X call.
-    loop_parser = subparsers.add_parser("loop-demo", add_help=True, allow_abbrev=False)
-    loop_parser.add_argument("--fixture", required=True, help="JSON list of synthetic bookmarks")
-    loop_parser.add_argument("--output", required=True, help="existing directory for the loop files")
     export_parser = subparsers.add_parser("export", add_help=True, allow_abbrev=False)
     export_parser.add_argument("--output", required=True,
                                help="existing directory for kb-x-bookmark-<id>-<YYYYMMDD>.md files")
@@ -1107,6 +1107,21 @@ def main(
         })
         return 2
 
+    if args.command == "loop-demo":
+        from . import loop_demo
+        try:
+            counts = loop_demo.run_loop(Path(args.fixture), Path(args.output))
+        except kb_export.ExportError as exc:
+            _write_json_line(selected_stderr, {
+                "diagnostic": "error", "operation": "loop_demo",
+                "error_category": exc.category, "provider_requests_attempted": 0,
+            })
+            return 2
+        _write_json_line(selected_stdout, {
+            "operation": "loop_demo", **counts, "provider_requests_attempted": 0,
+        })
+        return 0
+
     if args.command == "image":
         # One explicitly selected X-included-media URL; never resolve X tokens.
         if (args.image_action != "capture" or not args.confirm_network_request
@@ -1164,21 +1179,6 @@ def main(
             stdout=selected_stdout,
             stderr=selected_stderr,
         )
-
-    if args.command == "loop-demo":
-        from . import loop_demo
-        try:
-            counts = loop_demo.run_loop(Path(args.fixture), Path(args.output))
-        except kb_export.ExportError as exc:
-            _write_json_line(selected_stderr, {
-                "diagnostic": "error", "operation": "loop_demo",
-                "error_category": exc.category, "provider_requests_attempted": 0,
-            })
-            return 2
-        _write_json_line(selected_stdout, {
-            "operation": "loop_demo", **counts, "provider_requests_attempted": 0,
-        })
-        return 0
 
     if args.command == "themes":
         from . import theme_file
