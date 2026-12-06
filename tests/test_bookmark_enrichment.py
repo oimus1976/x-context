@@ -109,7 +109,7 @@ class AC1Tests(unittest.TestCase):
         query = parse_qs(urlsplit(t.requests[1].url).query)
         self.assertEqual(query, {
             'max_results': ['1'],
-            'post.fields': ['entities,attachments,card_uri'],
+            'post.fields': ['entities,attachments,card_uri,author_id'],
             'expansions': ['attachments.media_keys,referenced_posts'],
             'media.fields': ['media_key,type,url,preview_image_url,alt_text'],
         })
@@ -132,7 +132,8 @@ class AC1Tests(unittest.TestCase):
         t = FakeTransport()
         rc, out, diag, _ = self.run_cli(['bookmarks', 'save', '--max-results', '1'], t)
         self.assertEqual(rc, 0)
-        self.assertEqual(parse_qs(urlsplit(t.requests[1].url).query), {'max_results': ['1']})
+        self.assertEqual(parse_qs(urlsplit(t.requests[1].url).query),
+                     {'max_results': ['1'], 'post.fields': ['author_id']})
         self.assertFalse(self.sidecar.exists())
         self.assertTrue(self.primary.exists())
 

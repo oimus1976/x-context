@@ -1,5 +1,11 @@
 # Changelog
 
+## Bookmark author label
+
+- `bookmarks save` asks for `author_id` on the existing bookmark GET. No new endpoint. Plain `bookmarks` stdout stays `id` and `text`.
+- The store item may include `author_id`. Rows saved before this field omit it. A later save can fill a missing author. A different non-empty author fails closed and leaves the file unchanged.
+- `context` prints `author_not_stored`, `authenticated_subject (the authenticated user's own text)`, or `external_author (another person's text that the user bookmarked)`.
+
 ## ADR-0007 — real-data gate for AI-Knowledge
 
 - Record the owner's 2026-11-27 approval, confirmed again on 2026-12-06, lifting G1–G3 for his own data destined for the Google Drive `AI-Knowledge` folder (PARA).

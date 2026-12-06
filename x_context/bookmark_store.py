@@ -65,9 +65,12 @@ def _validate(value: object) -> None:
         raise ValueError('invalid store')
     seen = set()
     for item in value['items']:
-        if not isinstance(item, dict) or set(item) != {'id', 'text', 'first_seen_at', 'last_seen_at'}:
+        base = {'id', 'text', 'first_seen_at', 'last_seen_at'}
+        if not isinstance(item, dict) or set(item) not in (base, base | {'author_id'}):
             raise ValueError('invalid store')
         if not _numeric(item['id']) or item['id'] in seen or not isinstance(item['text'], str):
+            raise ValueError('invalid store')
+        if 'author_id' in item and not _numeric(item['author_id']):
             raise ValueError('invalid store')
         item['text'].encode('utf-8')
         if not all(_timestamp(item[key]) for key in ('first_seen_at', 'last_seen_at')):
@@ -133,7 +136,8 @@ def _write_temp(fd: int, raw: bytes) -> None:
         os.fsync(stream.fileno())
 
 
-def save(snapshot: StoreSnapshot, envelope: CanonicalEnvelope) -> dict[str, int]:
+def save(snapshot: StoreSnapshot, envelope: CanonicalEnvelope,
+         author_ids: tuple[str | None, ...] | None = None) -> dict[str, int]:
     """Merge one successful canonical page; verify bytes before success.
 
     Never repair an invalid store or roll back an already replaced store.
@@ -146,6 +150,11 @@ def save(snapshot: StoreSnapshot, envelope: CanonicalEnvelope) -> dict[str, int]
     try:
         if not isinstance(envelope, CanonicalEnvelope) or envelope.operation != 'bookmarks':
             raise ValueError('invalid envelope')
+        if author_ids is not None and (
+            not isinstance(author_ids, tuple) or len(author_ids) != len(envelope.items)
+            or any(author is not None and not _numeric(author) for author in author_ids)
+        ):
+            raise ValueError('invalid authors')
         incoming = envelope.to_dict()
         subject = incoming['subject']
         if snapshot.value is not None and snapshot.value['subject']['id'] != subject['id']:
@@ -161,7 +170,7 @@ def save(snapshot: StoreSnapshot, envelope: CanonicalEnvelope) -> dict[str, int]
         by_id = {item['id']: item for item in value['items']}
         old_ids = set(by_id)
         observed_ids = set()
-        for post in incoming['items']:
+        for index, post in enumerate(incoming['items']):
             observed_ids.add(post['id'])
             item = by_id.get(post['id'])
             if item is None:
@@ -171,6 +180,12 @@ def save(snapshot: StoreSnapshot, envelope: CanonicalEnvelope) -> dict[str, int]
             else:
                 item['text'] = post['text']
                 item['last_seen_at'] = at
+            if author_ids is not None and author_ids[index] is not None:
+                previous = item.get('author_id')
+                if previous is not None and previous != author_ids[index]:
+                    category = 'storage_error'
+                    raise ValueError('author changed')
+                item['author_id'] = author_ids[index]
         raw = _serialize(value)
         snapshot.path.parent.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(prefix='.bookmarks-', suffix='.tmp', dir=snapshot.path.parent)
