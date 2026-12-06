@@ -13,6 +13,11 @@
 - Unattended daily collection by x-context, and any live X run without a per-run approval of count, request cap, worst-case cost, and save location, stay blocked.
 - SPEC-0008 §6 keeps its platform-term summary and points at ADR-0007. No exporter or Drive client is added.
 
+## SPEC-0012 — bounded list or user feed (specification only)
+
+- Add `docs/specs/0012-bounded-list-or-user-feed.md`. It bounds one later read of either one list's posts or one user's posts. It does not choose which, and it adds no command, store, or network call.
+- The endpoint, authorization scope, page size, and price are each marked "to be re-checked". SPEC-0000 points at this document. SPEC-0006 still covers the authenticated user's own posts.
+
 ## Offline PARA bookmark export
 
 - Add `export --output <dir> [--full-text]`. It writes `kb-x-bookmark-<post id>-<YYYYMMDD>.md` and `exported-post-ids-v1.json`. A second run skips ids already in the ledger.

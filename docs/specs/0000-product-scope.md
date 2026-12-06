@@ -56,6 +56,8 @@ Candidate read-only capabilities identified during discovery:
 
 For each P1 capability, a future implementation specification must verify current official endpoint availability, authorization scopes, pricing/usage semantics, pagination/completeness behavior, subject/target identity semantics, and privacy implications before implementation.
 
+SPEC-0012 is that kind of document for one later bounded list read or user feed. It does not choose the source and does not authorize implementation. Its endpoint, authorization scope, page size, and price are marked to be re-checked.
+
 P1 does **not** imply that all listed capabilities should be synchronized or persisted. One-shot read/return behavior remains the safer default until persistence is separately specified.
 
 ### P2 — Knowledge-ingestion outputs
