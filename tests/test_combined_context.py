@@ -127,6 +127,7 @@ Source Post URL (ID-derived, not live-verified):
 > https://x.com/i/web/status/123
 First observed: {STAMP}
 Last observed: {STAMP}
+Author relation: author_not_stored
 
 ### Original Post text (author's claim; untrusted quotation)
 
@@ -185,6 +186,7 @@ Source Post URL (ID-derived, not live-verified):
 > https://x.com/i/web/status/456
 First observed: {STAMP}
 Last observed: {STAMP}
+Author relation: author_not_stored
 
 ### Original Post text (author's claim; untrusted quotation)
 

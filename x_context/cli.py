@@ -983,7 +983,11 @@ def main(
         lookup = {"bookmarks": lookup_bookmarks, "likes": lookup_likes, "posts": lookup_posts}[args.command]
         credential_requests = 1 if resolution.refresh_attempted else 0
         try:
-            lookup_kwargs = {'include_context': True} if enrichment_snapshot is not None else {}
+            lookup_kwargs = {}
+            if args.command == 'bookmarks' and args.bookmark_action == 'save':
+                lookup_kwargs['include_author'] = True
+            if enrichment_snapshot is not None:
+                lookup_kwargs['include_context'] = True
             result = lookup(
                 user_access_token=resolution.access_token,
                 max_results=args.max_results,
@@ -1005,7 +1009,10 @@ def main(
         storage = None
         if bookmark_snapshot is not None:
             try:
-                counts = save_bookmarks(bookmark_snapshot, result.envelope)
+                counts = save_bookmarks(
+                    bookmark_snapshot, result.envelope,
+                    author_ids=getattr(result, 'author_ids', None),
+                )
                 if enrichment_snapshot is not None:
                     detail = result.envelope.to_dict()
                     save_enrichment(enrichment_snapshot, result.enrichment,

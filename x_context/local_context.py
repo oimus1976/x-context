@@ -41,6 +41,19 @@ def _visible_source_line(line: str) -> str:
     return html.escape(visible, quote=False)
 
 
+def author_relation(subject_id: str, item: dict) -> str:
+    """Label a saved bookmark against the authenticated subject.
+
+    Older rows have no ``author_id``. A match is the subject's own text.
+    Any other stored author is someone else's text the subject bookmarked.
+    """
+    if "author_id" not in item:
+        return "author_not_stored"
+    if item["author_id"] == subject_id:
+        return "authenticated_subject (the authenticated user's own text)"
+    return "external_author (another person's text that the user bookmarked)"
+
+
 def render(store: dict, *, max_items: int = 10) -> str:
     """Render up to N saved items in stored order as bounded Markdown."""
     if type(max_items) is not int or not 1 <= max_items <= 10:
@@ -71,6 +84,7 @@ def render(store: dict, *, max_items: int = 10) -> str:
                 f"Source Post URL (ID-derived, not re-checked): https://x.com/i/web/status/{post_id}",
                 f"First observed: {item['first_seen_at']}",
                 f"Last observed: {item['last_seen_at']}",
+                f"Author relation: {author_relation(store['subject']['id'], item)}",
                 "",
                 "### Original text (untrusted quotation)",
                 "",

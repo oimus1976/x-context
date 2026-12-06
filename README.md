@@ -19,7 +19,7 @@ The current product boundary is read-only. It normalizes successful results into
 | --- | --- | --- |
 | `read` | Parses a supported `x.com` or `twitter.com` Post URL and reads that single Post through the official API. | App-only Bearer Token |
 | `bookmarks` | Resolves the authenticated user, binds the request to that subject, and reads at most one bookmark page. | Explicit env override or lifecycle-managed OAuth 2.0 user credential |
-| `bookmarks save` | Reads one authenticated bookmark page and explicitly merges it into the fixed local plaintext JSON store. | Same user credential as `bookmarks` |
+| `bookmarks save` | Reads one authenticated bookmark page and explicitly merges it into the fixed local plaintext JSON store. The same GET also requests `author_id`. | Same user credential as `bookmarks` |
 | `context` | Offline Markdown view of up to 10 saved bookmarks. Optional `--include-saved-details` joins existing sidecars with labelled provenance and local-verified image links; default output is unchanged. | None: no X/Drive calls |
 | `page capture` (AC-2 candidate) | Requires explicit saved Post ID, URL index and network-confirmation flag; captures just one HTTP(S) public page. No X/Google credentials. | None; sends an anonymous GET to the selected website |
 | `thread capture` (Issue #77 stage 2) | For one saved bookmark, reads its same-author thread with at most one Post Lookup and one Full-Archive Search page, and saves it to `bookmark-threads-v1.json`. | App-only Bearer Token |
