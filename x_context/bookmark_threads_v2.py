@@ -58,6 +58,10 @@ DEFAULT_MAX_WALKUP = 3
 MAX_WALKUP_REQUESTS = 10
 DEFAULT_MAX_SEARCH_PAGES = 1
 MAX_SEARCH_PAGES = 3
+DEFAULT_MAX_BOOKMARKS = 5
+MAX_BOOKMARKS = 25
+DEFAULT_MAX_REQUESTS = 20
+MAX_REQUESTS = 100
 SEARCH_ALL_MIN_INTERVAL_SECONDS = 1.1
 RECENT_WINDOW = timedelta(days=7)
 FULL_ARCHIVE_SEARCH_ENV = "X_CONTEXT_FULL_ARCHIVE_SEARCH"
@@ -237,6 +241,50 @@ def _created_from_v1(record: dict, post: dict) -> str | None:
             if isinstance(candidate, dict) and candidate.get("id") == conversation_id and candidate.get("created_at"):
                 return candidate["created_at"]
     return post.get("created_at")
+
+
+def select_saved_bookmarks(
+    bookmarks: StoreSnapshot,
+    v1_value: dict | None,
+    v2_value: dict | None,
+    *,
+    refresh_partial: bool,
+) -> list[str]:
+    """Bookmark ids in store order.
+
+    ``only-missing`` (the default) keeps ids with neither a v1 thread record
+    nor a v2 anchor. ``refresh_partial`` keeps ids whose v2 thread has a
+    non-empty ``completeness_flags`` list. Every v2 thread records at least
+    one flag, so that mode selects bookmarks that already have a v2 anchor.
+    """
+    if not isinstance(bookmarks, StoreSnapshot) or bookmarks.value is None:
+        raise ThreadStoreError("storage_error")
+    v1_ids = set()
+    if v1_value is not None:
+        items = v1_value.get("items", {})
+        if isinstance(items, dict):
+            v1_ids = set(items)
+    anchors = (v2_value or {}).get("anchors", {}) if isinstance(v2_value, dict) else {}
+    threads = (v2_value or {}).get("threads", {}) if isinstance(v2_value, dict) else {}
+    chosen: list[str] = []
+    for item in bookmarks.value["items"]:
+        post_id = item["id"]
+        rows = anchors.get(post_id) or []
+        if refresh_partial:
+            flags: list[str] = []
+            if isinstance(rows, list):
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    thread = threads.get(row.get("thread_key")) if isinstance(threads, dict) else None
+                    if isinstance(thread, dict):
+                        flags.extend(thread.get("completeness_flags") or [])
+            if flags:
+                chosen.append(post_id)
+            continue
+        if post_id not in v1_ids and not rows:
+            chosen.append(post_id)
+    return chosen
 
 
 def select_seeds(

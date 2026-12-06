@@ -94,7 +94,7 @@ def _build_parser() -> argparse.ArgumentParser:
     thread_parser = subparsers.add_parser("thread", add_help=True, allow_abbrev=False)
     thread_subparsers = thread_parser.add_subparsers(dest="thread_action", required=True)
     thread_command = thread_subparsers.add_parser("capture", allow_abbrev=False)
-    thread_command.add_argument("--post-id", required=True)
+    thread_command.add_argument("--post-id", default=None)
     thread_command.add_argument("--max-results", type=int, default=bookmark_threads.DEFAULT_SEARCH_RESULTS)
     thread_command.add_argument("--confirm-network-request", action="store_true")
     # Issue #80. Omitted flags keep the stage-2 command (v1 file, one search page).
@@ -104,6 +104,14 @@ def _build_parser() -> argparse.ArgumentParser:
     thread_command.add_argument("--seed", choices=("auto", "bookmarked", "quoted", "both"), default=None)
     thread_command.add_argument("--plan", action="store_true",
                                 help="print a local worst-case request and cost estimate; no network")
+    thread_command.add_argument("--from-saved", action="store_true",
+                                help="collect saved bookmarks that are missing a thread, up to the caps")
+    thread_command.add_argument("--only-missing", action="store_true",
+                                help="with --from-saved: the default selection, bookmarks with no v1 or v2 thread")
+    thread_command.add_argument("--refresh-partial", action="store_true",
+                                help="with --from-saved: re-collect bookmarks that already have a v2 thread")
+    thread_command.add_argument("--max-bookmarks", type=int, default=None)
+    thread_command.add_argument("--max-requests", type=int, default=None)
     context_parser = subparsers.add_parser("context", add_help=True, allow_abbrev=False)
     context_parser.add_argument("--max-items", type=int, default=10)
     context_parser.add_argument("--include-saved-details", action="store_true",
@@ -334,9 +342,12 @@ def _run_auth_login(
 def _thread_v2_requested(args: argparse.Namespace) -> bool:
     """True when the caller opted into Issue #80. The bare stage-2 command stays v1."""
     return bool(
-        args.plan or args.search_scope or args.seed
+        args.plan or args.search_scope or args.seed or args.from_saved
+        or args.only_missing or args.refresh_partial
         or args.max_walkup_requests is not None
         or args.max_search_pages is not None
+        or args.max_bookmarks is not None
+        or args.max_requests is not None
     )
 
 
@@ -348,6 +359,202 @@ def _v2_rates(stats: bookmark_threads_v2.CollectStats) -> dict[str, dict[str, in
     }
 
 
+def _run_thread_capture_from_saved(
+    *,
+    args: argparse.Namespace,
+    environ: Mapping[str, str],
+    transport: Transport | None,
+    stdout: TextIO,
+    stderr: TextIO,
+) -> int:
+    """Issue #80 batch: saved bookmarks, hard request cap, no retry on 429."""
+
+    def emit(payload: dict[str, object], category: str | None = None) -> int:
+        _write_json_line(stderr if category else stdout, payload)
+        if category is None:
+            return 0
+        return _exit_code_for_category(category)
+
+    scope = args.search_scope or "auto"
+    seed_mode = args.seed or "auto"
+    walkup = bookmark_threads_v2.DEFAULT_MAX_WALKUP if args.max_walkup_requests is None else args.max_walkup_requests
+    pages = bookmark_threads_v2.DEFAULT_MAX_SEARCH_PAGES if args.max_search_pages is None else args.max_search_pages
+    max_bookmarks = (bookmark_threads_v2.DEFAULT_MAX_BOOKMARKS
+                     if args.max_bookmarks is None else args.max_bookmarks)
+    max_requests = (bookmark_threads_v2.DEFAULT_MAX_REQUESTS
+                    if args.max_requests is None else args.max_requests)
+    if (not args.from_saved or args.post_id is not None
+            or args.thread_action != "capture"
+            or type(args.max_results) is not int
+            or not bookmark_threads.MIN_SEARCH_RESULTS <= args.max_results <= bookmark_threads.MAX_SEARCH_RESULTS
+            or scope not in ("auto", "recent", "all", "none")
+            or seed_mode not in ("auto", "bookmarked", "quoted", "both")
+            or type(walkup) is not int or not 0 <= walkup <= bookmark_threads_v2.MAX_WALKUP_REQUESTS
+            or type(pages) is not int or not 1 <= pages <= bookmark_threads_v2.MAX_SEARCH_PAGES
+            or type(max_bookmarks) is not int or not 1 <= max_bookmarks <= bookmark_threads_v2.MAX_BOOKMARKS
+            or type(max_requests) is not int or not 1 <= max_requests <= bookmark_threads_v2.MAX_REQUESTS
+            or (args.only_missing and args.refresh_partial)
+            or (args.plan and args.confirm_network_request)
+            or not args.plan and not args.confirm_network_request):
+        return emit({
+            "diagnostic": "error", "operation": "thread", "schema_version": "2",
+            "error_category": "invalid_input", "provider_requests_attempted": 0,
+            "saved": 0, "not_attempted": 0,
+            "persistence_attempted": False, "persistence_succeeded": False,
+        }, "invalid_input")
+
+    try:
+        store = bookmark_preflight(environ)
+        if store.value is None:
+            raise BookmarkStoreError("storage_error")
+        extras = bookmark_enrichment.preflight(store)
+        v1_snapshot = bookmark_threads.preflight(store)
+        v2_snapshot = bookmark_threads_v2.preflight(store)
+        chosen = bookmark_threads_v2.select_saved_bookmarks(
+            store, v1_snapshot.value, v2_snapshot.value, refresh_partial=args.refresh_partial,
+        )[:max_bookmarks]
+    except (BookmarkStoreError, EnrichmentError, ThreadStoreError) as exc:
+        return emit({
+            "diagnostic": "error", "operation": "thread", "schema_version": "2",
+            "error_category": exc.category, "provider_requests_attempted": 0,
+            "saved": 0, "not_attempted": 0,
+            "persistence_attempted": False, "persistence_succeeded": False,
+        }, exc.category)
+    except Exception:
+        return emit({
+            "diagnostic": "error", "operation": "thread", "schema_version": "2",
+            "error_category": "storage_error", "provider_requests_attempted": 0,
+            "saved": 0, "not_attempted": 0,
+            "persistence_attempted": False, "persistence_succeeded": False,
+        }, "storage_error")
+
+    now = bookmark_threads_v2.utcnow()
+    archive = bookmark_threads_v2.full_archive_enabled(dict(environ))
+    bearer_token = environ.get(_BEARER_ENV)
+    if not args.plan and not _is_safe_bearer_token(bearer_token):
+        return emit({
+            "diagnostic": "error", "operation": "thread", "schema_version": "2",
+            "error_category": "configuration_error", "provider_requests_attempted": 0,
+            "saved": 0, "not_attempted": len(chosen),
+            "persistence_attempted": False, "persistence_succeeded": False,
+        }, "configuration_error")
+
+    requests_used = 0
+    budget_used = 0
+    saved = 0
+    not_attempted = 0
+    stopped: str | None = None
+    for index, post_id in enumerate(chosen):
+        try:
+            _subject, seeds = bookmark_threads_v2.select_seeds(store, extras, post_id, seed_mode)
+        except ThreadStoreError as exc:
+            return emit({
+                "diagnostic": "error", "operation": "thread", "schema_version": "2",
+                "error_category": exc.category, "provider_requests_attempted": requests_used,
+                "saved": saved, "not_attempted": len(chosen) - index,
+                "persistence_attempted": False, "persistence_succeeded": False,
+            }, exc.category)
+        need = 0
+        plan_rows = []
+        stored_posts = (v2_snapshot.value or {}).get("posts", {})
+        for target_id, seed_role, _relation in seeds:
+            created = None
+            if scope == "auto":
+                created = bookmark_threads_v2.local_created_at(
+                    {"posts": stored_posts}, v1_snapshot.value, target_id)
+            resolved = (bookmark_threads_v2.decide_search_scope(
+                created, now, full_archive_enabled=archive) if scope == "auto" else scope)
+            estimate_pages = 0 if resolved == "none" else pages
+            estimate = bookmark_threads_v2.worst_case_estimate(walkup, estimate_pages, args.max_results)
+            need += int(estimate["max_requests"])
+            plan_rows.append((target_id, seed_role, resolved, estimate))
+        # Hold the cap against the worst case, not the requests already sent,
+        # so a cheap first bookmark cannot start a later one that might exceed it.
+        if budget_used + need > max_requests:
+            not_attempted += len(chosen) - index
+            break
+        budget_used += need
+        if args.plan:
+            for target_id, seed_role, resolved, estimate in plan_rows:
+                _write_json_line(stdout, {
+                    "diagnostic": "plan", "operation": "thread", "schema_version": "2",
+                    "bookmark_post_id": post_id, "seed_role": seed_role,
+                    "target_post_id": target_id, "search_scope": resolved,
+                    "provider_requests_attempted": 0, **estimate,
+                })
+            continue
+        result = bookmark_threads_v2.collect(
+            bookmark_post_id=post_id,
+            seeds=seeds,
+            bearer_token=bearer_token,
+            requested_scope=scope,
+            max_results=args.max_results,
+            max_walkup_requests=walkup,
+            max_search_pages=pages,
+            full_archive_enabled=archive,
+            now=now,
+            stored_posts=stored_posts,
+            v1_value=v1_snapshot.value,
+            transport=transport,
+            retrieved_at=now,
+        )
+        requests_used += result.stats.requests_attempted
+        if requests_used > max_requests:
+            # The pre-check uses the worst case, so this is a defensive stop.
+            not_attempted += len(chosen) - index
+            stopped = "invalid_input"
+            break
+        if result.observations:
+            try:
+                document = bookmark_threads_v2.apply_observations(
+                    v2_snapshot, v1_snapshot.value, v1_snapshot.raw,
+                    subject_id=_subject, observations=result.observations, retrieved_at=now,
+                )
+                bookmark_threads_v2.save(v2_snapshot, document)
+                saved += 1
+                v2_snapshot = bookmark_threads_v2.preflight(store)
+            except ThreadStoreError as exc:
+                return emit({
+                    "diagnostic": "error", "operation": "thread", "schema_version": "2",
+                    "error_category": exc.category,
+                    "provider_requests_attempted": requests_used,
+                    "saved": saved, "not_attempted": len(chosen) - index - 1,
+                    "persistence_attempted": True, "persistence_succeeded": False,
+                    "persistence_may_have_occurred": exc.may_have_occurred,
+                    "rate_limits": _v2_rates(result.stats),
+                }, exc.category)
+        if result.terminal_category:
+            stopped = result.terminal_category
+            not_attempted += len(chosen) - index - 1
+            break
+    if args.plan and stopped is None:
+        _write_json_line(stderr, {
+            "diagnostic": "usage", "operation": "thread", "schema_version": "2",
+            "provider_requests_attempted": 0, "saved": 0, "not_attempted": not_attempted,
+            "planned_requests": budget_used,
+        })
+        return 0
+    if stopped:
+        return emit({
+            "diagnostic": "error", "operation": "thread", "schema_version": "2",
+            "error_category": stopped, "provider_requests_attempted": requests_used,
+            "saved": saved, "not_attempted": not_attempted,
+            "persistence_attempted": saved > 0, "persistence_succeeded": saved > 0,
+            "persistence_may_have_occurred": False,
+        }, stopped)
+    _write_json_line(stdout, {
+        "operation": "thread", "schema_version": "2", "from_saved": True,
+        "saved": saved, "not_attempted": not_attempted, "persistence_succeeded": True,
+    })
+    _write_json_line(stderr, {
+        "diagnostic": "usage", "operation": "thread", "schema_version": "2",
+        "provider_requests_attempted": requests_used,
+        "saved": saved, "not_attempted": not_attempted,
+        "persistence_attempted": True, "persistence_succeeded": True,
+    })
+    return 0
+
+
 def _run_thread_capture_v2(
     *,
     args: argparse.Namespace,
@@ -357,6 +564,11 @@ def _run_thread_capture_v2(
     stderr: TextIO,
 ) -> int:
     """One bookmark, same-author chain, bounded walk-up and search. No implicit retry."""
+    if (args.from_saved or args.only_missing or args.refresh_partial
+            or args.max_bookmarks is not None or args.max_requests is not None):
+        return _run_thread_capture_from_saved(
+            args=args, environ=environ, transport=transport, stdout=stdout, stderr=stderr,
+        )
 
     def emit(payload: dict[str, object], category: str | None = None) -> int:
         _write_json_line(stderr if category else stdout, payload)
