@@ -1,5 +1,10 @@
 # Changelog
 
+## SPEC-0012 — bounded list or user feed (specification only)
+
+- Add `docs/specs/0012-bounded-list-or-user-feed.md`. It bounds one later read of either one list's posts or one user's posts. It does not choose which, and it adds no command, store, or network call.
+- The endpoint, authorization scope, page size, and price are each marked "to be re-checked". SPEC-0000 points at this document. SPEC-0006 still covers the authenticated user's own posts.
+
 ## Issue #80 — opt-in same-author thread collection (v2)
 
 - Add an opt-in extension of `thread capture` (SPEC-0011). The bare stage-2 command still performs one Post Lookup and one Full-Archive Search page and still writes only `bookmark-threads-v1.json`.
