@@ -22,7 +22,6 @@ from . import bookmark_threads
 from . import bookmark_threads_v2
 from . import kb_export
 from . import live_run
-from . import theme_file
 
 from .credential_lifecycle import (
     Clock,
@@ -1163,6 +1162,7 @@ def main(
         )
 
     if args.command == "themes":
+        from . import theme_file
         try:
             counts = theme_file.write_theme_file(
                 Path(args.input), Path(args.output),
