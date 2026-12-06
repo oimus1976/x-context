@@ -489,7 +489,7 @@ Direct console display under cp932 has a separate manual owner-device record.
 | AC-THREAD-008 `--seed both` | `test_seed_both_collects_the_quote_and_the_bookmark` |
 | AC-THREAD-009 `--plan` for one bookmark; confirm required | `test_plan_is_local_and_confirmation_is_required_to_collect` |
 | AC-THREAD-010 Markdown positions, window note, shared thread | walk-up, recent-window, and two-bookmark tests above |
-| AC-THREAD-009 `--from-saved` batch (SYN-XCTX-T019) | `tests/test_bookmark_threads_from_saved.py`: cap leaves the rest `not_attempted`, 429 stops with no retry, `--plan` makes no request, missing confirm / `--post-id` / both selection flags are rejected |
+| AC-THREAD-009 `--from-saved` batch (SYN-XCTX-T019) | `tests/test_bookmark_threads_from_saved.py`: cap leaves the rest `not_attempted`, 429 stops with no retry, `--plan` makes no request, missing confirm / `--post-id` / both selection flags are rejected, `--seed both` keeps the reserved `auto` scope, Full-Archive searches stay 1.1s apart across bookmarks |
 | AC-THREAD-011 no real network or credentials in tests | every test above uses `FakeThreadTransport` or no transport |
 
 Stage-2 regressions remain in `tests/test_bookmark_threads.py`. Real X API smoke is NOT_RUN.

@@ -121,9 +121,12 @@ selection flags is rejected. `--refresh-partial` selects bookmarks that
 already have a v2 thread. A bookmark is not started when its worst-case
 request count would pass `--max-requests`; it and the rest are `not_attempted`.
 The cap is counted from those worst-case figures, so a cheap first bookmark
-cannot start a later one that might exceed the cap. A 429 stops the batch,
-does not retry, and keeps bookmarks already saved. `--post-id` cannot be
-combined with `--from-saved`.
+cannot start a later one that might exceed the cap. With `--search-scope auto`,
+each seed keeps the scope reserved before the first request of that bookmark.
+A lookup that reveals a newer `created_at` does not add a search the cap did
+not count. Full-Archive Search keeps one 1.1-second gap across the batch, not
+only inside one bookmark. A 429 stops the batch, does not retry, and keeps
+bookmarks already saved. `--post-id` cannot be combined with `--from-saved`.
 
 ## Out of this slice
 

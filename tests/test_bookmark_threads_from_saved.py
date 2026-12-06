@@ -6,7 +6,9 @@ import tempfile
 import unittest
 from urllib.parse import urlsplit
 
-from x_context import cli, x_api
+from unittest.mock import patch
+
+from x_context import bookmark_enrichment, bookmark_threads_v2, cli, x_api
 
 STAMP = "2026-10-01T00:00:00Z"
 NOW = "2026-11-08T00:00:00Z"
@@ -60,7 +62,6 @@ class FromSavedTests(unittest.TestCase):
     def run_batch(self, args, responses):
         out, err = io.StringIO(), io.StringIO()
         transport = Transport(responses)
-        from unittest.mock import patch
         with patch("x_context.bookmark_threads_v2.utcnow", return_value=NOW):
             code = cli.main(args, environ=self.env, transport=transport, stdout=out, stderr=err)
         return code, out.getvalue(), err.getvalue(), transport
@@ -126,3 +127,75 @@ class FromSavedTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(json.loads(err)["error_category"], "invalid_input")
         self.assertEqual(transport.requests, [])
+
+    def test_seed_both_keeps_the_scope_reserved_for_the_cap(self):
+        record = bookmark_enrichment.capture({
+            "id": "300",
+            "text": "synthetic quote bookmark",
+            "referenced_posts": [{"id": "400", "type": "quoted"}],
+        }, {"posts": [{"id": "400", "text": "quoted"}]})
+        record["observed_at"] = STAMP
+        data = self.root / "x-context" / "data"
+        (data / "bookmark-enrichment-v1.json").write_text(json.dumps({
+            "schema_version": "1", "subject_id": "42", "items": {"300": record},
+        }), encoding="utf-8")
+        first = reply(200, {
+            "data": {
+                "id": "300", "text": "synthetic", "author_id": "7",
+                "conversation_id": "400", "created_at": STAMP,
+                "referenced_posts": [{"type": "quoted", "id": "400"}],
+            },
+            "includes": {
+                "users": [{"id": "7", "username": "syn_author"}],
+                "posts": [{
+                    "id": "400", "text": "quoted", "author_id": "7",
+                    "conversation_id": "400", "created_at": "2026-11-05T00:00:00Z",
+                }],
+            },
+        })
+        code, out, err, transport = self.run_batch(
+            ["thread", "capture", "--from-saved", "--confirm-network-request",
+             "--seed", "both", "--search-scope", "auto", "--max-walkup-requests", "0",
+             "--max-bookmarks", "1", "--max-requests", "2"],
+            [first, lookup("400")],
+        )
+        self.assertEqual(code, 0, err)
+        paths = [urlsplit(req.url).path for req in transport.requests]
+        self.assertEqual(paths, ["/2/tweets/300", "/2/tweets/400"])
+        self.assertEqual(json.loads(out)["saved"], 1)
+        self.assertNotIn("search", " ".join(paths))
+
+    def test_full_archive_gap_spans_bookmarks(self):
+        clock = {"t": 0.0}
+        sleeps: list[float] = []
+
+        def monotonic() -> float:
+            return clock["t"]
+
+        def sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            clock["t"] += seconds
+
+        def search_page():
+            return reply(200, {
+                "data": [],
+                "includes": {"users": [], "posts": []},
+                "meta": {"result_count": 0},
+            })
+
+        with patch("x_context.bookmark_threads_v2._default_monotonic", monotonic), \
+                patch("x_context.bookmark_threads_v2._default_sleep", sleep):
+            code, out, err, transport = self.run_batch(
+                ["thread", "capture", "--from-saved", "--confirm-network-request",
+                 "--search-scope", "all", "--max-walkup-requests", "0",
+                 "--max-search-pages", "1", "--max-bookmarks", "2", "--max-requests", "10"],
+                [lookup("300"), search_page(), lookup("301"), search_page()],
+            )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["saved"], 2)
+        paths = [urlsplit(req.url).path for req in transport.requests]
+        self.assertEqual(paths, [
+            "/2/tweets/300", "/2/tweets/search/all",
+            "/2/tweets/301", "/2/tweets/search/all",
+        ])
+        self.assertEqual(sleeps, [bookmark_threads_v2.SEARCH_ALL_MIN_INTERVAL_SECONDS])

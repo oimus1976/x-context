@@ -30,6 +30,7 @@
 - The cap uses the worst-case request count, so a run never starts a bookmark that could exceed it. The remainder is `not_attempted`.
 - A 429 stops the batch with no retry. Bookmarks already saved stay saved.
 - `--plan` prints one local estimate per selected bookmark and makes no request. `--only-missing` is the default selection. `--refresh-partial` re-collects bookmarks that already have a v2 thread. The two selection flags cannot be combined. `--post-id` cannot be combined with `--from-saved`.
+- `--search-scope auto` collects each seed at the scope reserved for the cap. A lookup cannot turn a later seed from `none` into a search. Full-Archive searches in one batch stay at least 1.1 seconds apart, including the gap between bookmarks.
 
 ## Issue #80 — opt-in same-author thread collection (v2)
 
