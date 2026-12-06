@@ -92,9 +92,24 @@ This implementation touches **NO actual X content or official X API**. However t
 - [Bookmarks introduction](https://docs.x.com/x-api/posts/bookmarks/introduction): bookmarks visible only to their creator.
 - Prompt-time analysis is **not automatically identical** to training/fine-tuning; that fact does **not** make uploading actual Post bodies/IDs, summaries or embeddings to Google/ChatGPT/Gemini automatically permissible.
 
-`G0_SYNTHETIC=ONLY ENABLED SCOPE`. `G1_REAL_ID_METADATA=BLOCKED`, `G2_REAL_TEXT_DERIVATIVES=BLOCKED`, `G3_ROUTINE_X_COLLECTION=BLOCKED`.
+`G0_SYNTHETIC=ONLY ENABLED SCOPE`. As first written, `G1_REAL_ID_METADATA=BLOCKED`, `G2_REAL_TEXT_DERIVATIVES=BLOCKED`, `G3_ROUTINE_X_COLLECTION=BLOCKED`.
 
-Before any `G1`/`G2`: separately review exact account/app approved use-case, X policy/redistribution scope, third-party vendor processor/retention/training settings, allowed fields, bookmark privacy, access control, source changes/deletions and feasible removal from both local store and cloud/revisions/caches, legal authority and user approval. **No current X Post, numeric Post ID, user identity or copied derived content is preapproved for transfer.** If not established, refuse; synthetic test success does not lift the gate.
+Before any `G1`/`G2`: separately review exact account/app approved use-case, X policy/redistribution scope, third-party vendor processor/retention/training settings, allowed fields, bookmark privacy, access control, source changes/deletions and feasible removal from both local store and cloud/revisions/caches, legal authority and user approval. Synthetic test success does not lift the gate.
+
+### Amendment (2026-12-06) — owner lift for his own AI-Knowledge
+
+ADR-0007 records the decision. On 2026-11-27, in a chat with his assistant, the owner explicitly approved lifting G1, G2, and G3 for his own data. The intended destination is his Google Drive folder `AI-Knowledge` (PARA: Projects / Areas / Resources / Archives / 0_Inbox), governed by that folder's `POLICY.md` and `AGENTS.md`. Those policy files are not in this repository.
+
+x-context never writes `INDEX.md`, `keywords.md`, `open-loops.md`, or the Context indexes. Another agent rebuilds them. NSFW content is kept out of normal AI context.
+
+Still blocked after this amendment:
+
+- unattended daily collection by x-context itself;
+- a live X test or collection that does not have a separate per-run approval of item count, request cap, worst-case cost, and save location;
+- writing the indexes named above;
+- putting real posts into the synthetic publisher sandbox, or treating this amendment as a Drive client.
+
+Platform terms in the bullets above still apply to anything copied into Drive. Real post text and ids stay out of GitHub and CI.
 
 ## 7. Requirement → AC → tests (implementation subset)
 

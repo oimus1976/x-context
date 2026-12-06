@@ -1,5 +1,12 @@
 # Changelog
 
+## ADR-0007 — real-data gate for AI-Knowledge
+
+- Record the owner's 2026-11-27 approval, confirmed again on 2026-12-06, lifting G1–G3 for his own data destined for the Google Drive `AI-Knowledge` folder (PARA).
+- x-context does not write `INDEX.md`, `keywords.md`, `open-loops.md`, or the Context indexes. NSFW content stays out of normal AI context.
+- Unattended daily collection by x-context, and any live X run without a per-run approval of count, request cap, worst-case cost, and save location, stay blocked.
+- SPEC-0008 §6 keeps its platform-term summary and points at ADR-0007. No exporter or Drive client is added.
+
 ## SPEC-0012 — bounded list or user feed (specification only)
 
 - Add `docs/specs/0012-bounded-list-or-user-feed.md`. It bounds one later read of either one list's posts or one user's posts. It does not choose which, and it adds no command, store, or network call.
