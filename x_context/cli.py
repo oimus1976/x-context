@@ -451,6 +451,9 @@ def _run_thread_capture_from_saved(
     saved = 0
     not_attempted = 0
     stopped: str | None = None
+    # One clock for the whole batch. Each collect() would otherwise forget the
+    # previous bookmark's Full-Archive search and skip the 1.1s gap.
+    archive_pacing: list[float | None] = [None]
     for index, post_id in enumerate(chosen):
         try:
             _subject, seeds = bookmark_threads_v2.select_seeds(store, extras, post_id, seed_mode)
@@ -504,6 +507,10 @@ def _run_thread_capture_from_saved(
             v1_value=v1_snapshot.value,
             transport=transport,
             retrieved_at=now,
+            # The scopes reserved above. A lookup must not upgrade a later seed
+            # and spend a search the cap did not count.
+            resolved_scopes=tuple(row[2] for row in plan_rows),
+            last_search_all_at=archive_pacing,
         )
         requests_used += result.stats.requests_attempted
         if requests_used > max_requests:

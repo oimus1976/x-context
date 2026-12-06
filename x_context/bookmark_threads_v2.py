@@ -814,8 +814,16 @@ def collect(
     retrieved_at: str | None = None,
     sleep=None,
     monotonic=None,
+    resolved_scopes: tuple[str, ...] | None = None,
+    last_search_all_at: list[float | None] | None = None,
 ) -> CollectResult:
-    """Collect every seed. Earlier seeds are kept if a later seed is rate-limited."""
+    """Collect every seed. Earlier seeds are kept if a later seed is rate-limited.
+
+    ``resolved_scopes``, when set, is the scope already reserved for each seed.
+    A later seed then keeps that scope even if an earlier lookup learns a
+    ``created_at``. ``last_search_all_at`` is the batch's Full-Archive clock;
+    one call that creates its own clock does not see the previous call.
+    """
     if requested_scope not in _SEARCH_SCOPES:
         raise ThreadStoreError("invalid_input")
     if (type(max_walkup_requests) is not int or not 0 <= max_walkup_requests <= MAX_WALKUP_REQUESTS
@@ -831,17 +839,28 @@ def collect(
     terminal: str | None = None
     sleeper = _default_sleep if sleep is None else sleep
     clock = _default_monotonic if monotonic is None else monotonic
-    last_search_all_at: list[float | None] = [None]
+    if resolved_scopes is not None and (
+            len(resolved_scopes) != len(seeds)
+            or any(item not in _RESOLVED_SCOPES for item in resolved_scopes)):
+        raise ThreadStoreError("invalid_input")
+    if last_search_all_at is None:
+        last_search_all_at = [None]
+    elif (len(last_search_all_at) != 1
+            or (last_search_all_at[0] is not None and not isinstance(last_search_all_at[0], (int, float)))):
+        raise ThreadStoreError("invalid_input")
     stored = stored_posts or {}
-    for target_id, seed_role, relation in seeds:
-        # Same evidence as ``--plan``: a v1 thread timestamp counts when v2
-        # does not yet have this post. Otherwise the plan can promise Recent
-        # Search and the capture then searches nothing.
-        created = local_created_at({"posts": stored}, v1_value, target_id) if requested_scope == "auto" else None
-        if requested_scope == "auto":
-            resolved = decide_search_scope(created, now, full_archive_enabled=full_archive_enabled)
+    for seed_index, (target_id, seed_role, relation) in enumerate(seeds):
+        if resolved_scopes is not None:
+            resolved = resolved_scopes[seed_index]
         else:
-            resolved = requested_scope
+            # Same evidence as ``--plan``: a v1 thread timestamp counts when v2
+            # does not yet have this post. Otherwise the plan can promise Recent
+            # Search and the capture then searches nothing.
+            created = local_created_at({"posts": stored}, v1_value, target_id) if requested_scope == "auto" else None
+            if requested_scope == "auto":
+                resolved = decide_search_scope(created, now, full_archive_enabled=full_archive_enabled)
+            else:
+                resolved = requested_scope
         try:
             observation, seed_terminal = _collect_seed(
                 bookmark_post_id=bookmark_post_id,
