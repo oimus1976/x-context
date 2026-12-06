@@ -7,6 +7,7 @@ anything. The owner runs rclone themselves after reading the plan.
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 
 
@@ -15,8 +16,10 @@ def build_plan(source: str, dest: str) -> str:
         raise SystemExit(2)
     # The remote name is a placeholder. The token stays in the owner's rclone
     # config, outside this repository, and is not printed.
+    # POSIX quoting, matching the shell in ADR-0008's cron examples.
+    # A space or $() in the directory must stay one argument.
     return (
-        f"rclone copy {source} ai-knowledge:AI-Knowledge/{dest} "
+        f"rclone copy {shlex.quote(source)} ai-knowledge:AI-Knowledge/{dest} "
         "--exclude INDEX.md --exclude keywords.md --exclude open-loops.md"
     )
 

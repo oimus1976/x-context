@@ -44,7 +44,7 @@
 ## Digest sync without assistant credits
 
 - ADR-0008 splits the three Drive digests. x-context and `rclone` can write and upload bookmark files. Narrative summaries, the weekly AI-news digest, and the daily AI-dev digest still need an assistant or another model.
-- `scripts/drive_digest_sync.py --plan` prints an `rclone copy` and does not call Google, print a credential, or install a schedule.
+- `scripts/drive_digest_sync.py --plan` prints an `rclone copy` and does not call Google, print a credential, or install a schedule. The source path is quoted for a POSIX shell.
 - Issues #60 and #62 are not the digest path. #65 and PR #69 stay the one-time synthetic recovery reconciliation, not an uploader.
 
 ## Issue #80 — `--from-saved` batch

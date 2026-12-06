@@ -34,7 +34,7 @@ Split the work:
 1. Install `rclone` on the machine that already holds the export directory.
 2. Create an rclone remote named `ai-knowledge` with either a user OAuth token or a service-account JSON. Keep that file outside this repository. Do not commit it and do not put it in a workflow file.
 3. Confirm the remote folders `AI-Knowledge/0_Inbox` and `AI-Knowledge/Resources` exist.
-4. Run `python scripts/drive_digest_sync.py --plan --source <export dir> --dest 0_Inbox` and read the printed command.
+4. Run `python scripts/drive_digest_sync.py --plan --source <export dir> --dest 0_Inbox` and read the printed command. The source path is quoted for a POSIX shell, so a space in the directory stays one argument.
 5. If the command is right, run that `rclone copy` by hand once.
 6. Only after that hand run, add a cron entry the owner writes themselves. Suggested clocks, not installed by this repo:
 
