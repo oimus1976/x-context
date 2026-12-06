@@ -27,3 +27,13 @@ class DrivePlanTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
         self.assertIn("no apply mode", result.stderr)
+
+    def test_source_with_spaces_is_one_shell_argument(self):
+        result = subprocess.run(
+            [sys.executable, "scripts/drive_digest_sync.py", "--plan",
+             "--source", "/tmp/bookmark export", "--dest", "0_Inbox"],
+            check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("rclone copy '/tmp/bookmark export' ai-knowledge:AI-Knowledge/0_Inbox", result.stdout)
+        self.assertNotIn("rclone copy /tmp/bookmark export ", result.stdout)
