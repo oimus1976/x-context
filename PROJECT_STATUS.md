@@ -1,6 +1,15 @@
 # Project Status
 
-## Current: Issue #80 — opt-in same-author thread collection (v2)
+## Current: ADR-0007 — real-data gate for AI-Knowledge (documentation)
+
+Working branch records the owner's 2026-11-27 decision, confirmed 2026-12-06,
+to lift G1–G3 for his own data into Google Drive `AI-Knowledge`.
+`docs/adr/0007-real-data-knowledge-gate.md` and the SPEC-0008 §6 amendment
+name what x-context must not write and what stays blocked. No product code.
+Risk: authority boundary, `HIGH_IMPACT`, documentation only. Ready and merge
+are human-final.
+
+## Historical: Issue #80 — opt-in same-author thread collection (v2)
 
 Working branch: `cursor/issue-80-thread-v2-7bbe`, based on `main`
 `a98b202713925c307c8b4cb81f29918d10172a09` (Issue #83 / PR #84 merged).

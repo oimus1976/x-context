@@ -1,5 +1,12 @@
 # Changelog
 
+## ADR-0007 — real-data gate for AI-Knowledge
+
+- Record the owner's 2026-11-27 approval, confirmed again on 2026-12-06, lifting G1–G3 for his own data destined for the Google Drive `AI-Knowledge` folder (PARA).
+- x-context does not write `INDEX.md`, `keywords.md`, `open-loops.md`, or the Context indexes. NSFW content stays out of normal AI context.
+- Unattended daily collection by x-context, and any live X run without a per-run approval of count, request cap, worst-case cost, and save location, stay blocked.
+- SPEC-0008 §6 keeps its platform-term summary and points at ADR-0007. No exporter or Drive client is added.
+
 ## Issue #80 — opt-in same-author thread collection (v2)
 
 - Add an opt-in extension of `thread capture` (SPEC-0011). The bare stage-2 command still performs one Post Lookup and one Full-Archive Search page and still writes only `bookmark-threads-v1.json`.
