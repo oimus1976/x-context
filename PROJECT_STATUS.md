@@ -16,13 +16,32 @@ command and the bare stage-2 command are unchanged. Tests use a fake transport
 only. Real X API access, billing, and the owner's bookmark files are not
 exercised. Ready and merge are human-final.
 
+## Current: ADR-0007 — real-data gate for AI-Knowledge (documentation)
+
+Working branch records the owner's 2026-11-27 decision, confirmed 2026-12-06,
+to lift G1–G3 for his own data into Google Drive `AI-Knowledge`.
+`docs/adr/0007-real-data-knowledge-gate.md` and the SPEC-0008 §6 amendment
+name what x-context must not write and what stays blocked. No product code.
+Risk: authority boundary, `HIGH_IMPACT`, documentation only. Ready and merge
+are human-final.
+
 ## Historical: Issue #80 — opt-in same-author thread collection (v2)
 
-Merged in PR #85 (`4c3e220`). Working branch was
-`cursor/issue-80-thread-v2-7bbe`. The bare stage-2 `thread capture` command
-stays v1. Opt-in flags walk the author's own replies and write
+Working branch: `cursor/issue-80-thread-v2-7bbe`, based on `main`
+`a98b202713925c307c8b4cb81f29918d10172a09` (Issue #83 / PR #84 merged).
+Requirement: Issue #80. Contract: `docs/specs/0011-bookmark-thread-collection-v2.md`
+(0009 and 0010 were already used). Risk: `HIGH_IMPACT` with `PRIVATE_DATA`,
+`CREDENTIALS`, and `PLATFORM_DEPENDENT`. The bare stage-2 `thread capture`
+command is unchanged. The new flags walk the author's own replies, choose
+Recent Search, Full-Archive Search, or no search, and write
 `bookmark-threads-v2.json`. Other people's replies are not collected. A refused
 search keeps the walk-up. A rate limit does not replace a saved v2 file.
+`--from-saved` batch collection is not in this change. Review fixes on
+the same branch: `auto` capture reads a saved v1 timestamp the same way `--plan`
+does; a later lookup may fill a blank author or conversation id; one referenced
+post may be both a reply parent and a quote. Tests use a fake
+transport only. Real X API access, billing, and the owner's bookmark files
+are not exercised. Ready and merge are human-final.
 
 ## Historical: Issue #83 — Windows `context` output as UTF-8 (2026-11-30, Draft)
 
