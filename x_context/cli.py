@@ -130,6 +130,10 @@ def _build_parser() -> argparse.ArgumentParser:
                                help="existing directory for kb-x-bookmark-<id>-<YYYYMMDD>.md files")
     export_parser.add_argument("--full-text", action="store_true",
                                help="write the full saved post text; default is a 280-character excerpt")
+    # M4. Offline theme file. The default grouper does not call a model.
+    theme_parser = subparsers.add_parser("themes", add_help=True, allow_abbrev=False)
+    theme_parser.add_argument("--input", required=True, help="directory of kb-x-bookmark-*.md files")
+    theme_parser.add_argument("--output", required=True, help="new Markdown file for the AI theme list")
     auth_parser = subparsers.add_parser("auth", add_help=True, allow_abbrev=False)
     auth_subparsers = auth_parser.add_subparsers(dest="auth_command", required=True)
     auth_subparsers.add_parser("login", add_help=True, allow_abbrev=False)
@@ -1156,6 +1160,25 @@ def main(
             stdout=selected_stdout,
             stderr=selected_stderr,
         )
+
+    if args.command == "themes":
+        from . import theme_file
+        try:
+            counts = theme_file.write_theme_file(
+                Path(args.input), Path(args.output),
+                updated_at=bookmark_threads_v2.utcnow(),
+            )
+        except kb_export.ExportError as exc:
+            _write_json_line(selected_stderr, {
+                "diagnostic": "error", "operation": "themes",
+                "error_category": exc.category, "provider_requests_attempted": 0,
+            })
+            return 2
+        _write_json_line(selected_stdout, {
+            "operation": "themes", "themes": counts["themes"],
+            "bookmarks": counts["bookmarks"], "provider_requests_attempted": 0,
+        })
+        return 0
 
     if args.command == "export":
         # Offline files only. No X API, no Google API, no credential load.

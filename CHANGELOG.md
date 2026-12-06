@@ -62,6 +62,12 @@
 - README documents the Windows PowerShell 5.1 save procedure using `cmd.exe` for byte-preserving redirection and a quoted destination for profile paths containing spaces.
 - Add synthetic tests (`tests/test_context_stdout_encoding.py`), including real subprocesses with `PYTHONIOENCODING=cp932`, separate and shared closed pipes, an unwritable stdout, and the PowerShell 5.1 save procedure with a space-containing profile path.
 
+## AI theme file
+
+- `themes --input <export dir> --output <new file>` groups `kb-x-bookmark-*.md` files. The default grouper is offline: the first hashtag, otherwise `unthemed`.
+- The written file uses the knowledge-base frontmatter with `verification_status: unverified` and `approval_status: pending`. Its body is `## 【AI】テーマ` plus links to the source files. It does not copy post text or the owner-judgment section.
+- Tests pass another grouper without a network call. No paid model runs in CI.
+
 ## Issue #77 — reference page capture quality (merged in PR #82)
 
 - Technical (thread-page) extraction prefers GitHub-Gist-like file text: inside a `file` container, the file name (`gist-blob-name`) and the body region (`blob-wrapper` / `markdown-body`) in document order, each on its own line; line-number cells are excluded. Page/file actions and comments outside those regions are not collected; no UI word is deleted from text. The file candidate is used only if every outermost `file` container (including one with no recognized region) yielded body text and no region state was dropped by the 256-entry stack bound; otherwise (name only, partial or no recognition, deep nesting) the unchanged `main`/`article` → body fallback recovers the body. Each candidate is judged before adoption, so an empty or names-only `main`/`article` moves on to body; if no candidate holds more than file names the result is `no_extractable_text` (PR #82 L2 MAJOR-1 / MINOR-1 and re-review MAJOR-1). The class names are a hypothesis from public markup; the real Gist DOM was not compared.
