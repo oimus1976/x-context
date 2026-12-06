@@ -46,6 +46,15 @@ A line `Author relation:` is `author_not_stored`, `authenticated_subject`, or
 `external_author` when `author_id` is present on the item. This command does
 not invent an owner judgment or an AI summary.
 
+When a sidecar is already on disk, the external section also lists, still
+above `## 【AI】解釈`:
+
+- link metadata from `bookmark-enrichment-v1.json` (`url`, `expanded_url`, `title`);
+- a quoted post's id and included text;
+- the saved same-author thread from `bookmark-threads-v2.json`, each post with its source label.
+
+No page is fetched. The AI heading stays `not_generated`. The owner heading stays `未記録`.
+
 ## Refusals
 
 The output directory and every written name are refused when the name is

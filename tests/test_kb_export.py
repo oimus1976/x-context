@@ -91,3 +91,61 @@ class ExportTests(unittest.TestCase):
                 self.assertEqual(json.loads(err.getvalue())["error_category"], "invalid_input")
                 self.assertEqual(list(target.iterdir()), [])
         self.assertFalse((self.out / "INDEX.md").exists())
+
+    def test_quote_link_and_thread_stay_in_the_external_section(self):
+        from x_context import bookmark_enrichment, x_api
+        record = bookmark_enrichment.capture({
+            "id": "111", "text": "short claim",
+            "entities": {"urls": [{
+                "url": "https://t.co/example",
+                "expanded_url": "https://example.com/a",
+                "title": "Example title",
+            }]},
+            "referenced_posts": [{"id": "400", "type": "quoted"}],
+        }, {"posts": [{"id": "400", "text": "quoted claim"}]})
+        record["observed_at"] = T1
+        (self.data / "bookmark-enrichment-v1.json").write_text(json.dumps({
+            "schema_version": "1", "subject_id": "42", "items": {"111": record},
+        }), encoding="utf-8")
+        body = x_api.HttpResponse(200, {}, json.dumps({
+            "data": {
+                "id": "111", "text": "thread body", "author_id": "7",
+                "conversation_id": "111", "created_at": T1,
+            },
+            "includes": {"users": [{"id": "7", "username": "syn_author"}], "posts": []},
+        }).encode())
+
+        class Transport:
+            def __init__(self):
+                self.requests = []
+            def __call__(self, request):
+                self.requests.append(request)
+                return body
+
+        transport = Transport()
+        env = dict(self.env)
+        env["X_CONTEXT_BEARER_TOKEN"] = "FICTIONAL-BEARER-NEVER-USE"
+        err = io.StringIO()
+        code = cli.main(
+            ["thread", "capture", "--post-id", "111", "--confirm-network-request",
+             "--seed", "bookmarked", "--search-scope", "none", "--max-walkup-requests", "0"],
+            environ=env, transport=transport, stdout=io.StringIO(), stderr=err,
+        )
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertEqual(len(transport.requests), 1)
+        code, out, err_text = self.run_export()
+        self.assertEqual(code, 0, err_text)
+        text = (self.out / "kb-x-bookmark-111-20261008.md").read_text(encoding="utf-8")
+        external, ai = text.split("## 【AI】解釈", 1)
+        self.assertIn("### Link metadata (X-provided; not page text)", external)
+        self.assertIn("https://example.com/a", external)
+        self.assertIn("Example title", external)
+        self.assertIn("### Quoted post (X-included; untrusted quotation)", external)
+        self.assertIn("quoted claim", external)
+        self.assertIn("### Same-author thread (saved; source-labelled)", external)
+        self.assertIn("thread body", external)
+        self.assertIn("> not_generated", ai)
+        self.assertNotIn("quoted claim", ai)
+        self.assertNotIn("thread body", ai)
+        self.assertIn("## 【本人】判断：未記録", ai)
+        self.assertIn("> 未記録", ai)
