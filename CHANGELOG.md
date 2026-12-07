@@ -30,6 +30,11 @@
 - Add `docs/specs/0012-bounded-list-or-user-feed.md`. It bounds one later read of either one list's posts or one user's posts. It does not choose which, and it adds no command, store, or network call.
 - The endpoint, authorization scope, page size, and price are each marked "to be re-checked". SPEC-0000 points at this document. SPEC-0006 still covers the authenticated user's own posts.
 
+## P4 fixture loop
+
+- `loop-demo --fixture <json> --output <dir>` writes source Markdown, the offline theme file, AI findings, open uncertainties, and `next-seeds-v1.json`.
+- A second pass in `next/` keeps only the uncertain ids. No X request and no paid model. See `docs/runbooks/p4-first-loop.md`.
+
 ## Offline PARA bookmark export
 
 - Add `export --output <dir> [--full-text]`. It writes `kb-x-bookmark-<post id>-<YYYYMMDD>.md` and `exported-post-ids-v1.json`. A second run skips ids already in the ledger.
