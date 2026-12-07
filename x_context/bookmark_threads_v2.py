@@ -181,6 +181,41 @@ def decide_search_scope(
     return "none"
 
 
+def estimate_bookmark(
+    bookmarks: StoreSnapshot,
+    enrichment: EnrichmentSnapshot,
+    post_id: str,
+    *,
+    v1_value: dict | None,
+    stored_posts: dict,
+    scope: str,
+    seed_mode: str,
+    walkup: int,
+    pages: int,
+    max_results: int,
+    now: str,
+    full_archive_enabled: bool,
+) -> tuple[str, tuple[tuple[str, str, str], ...], int, tuple]:
+    """Worst case for one bookmark, using the same scope rule as ``--plan``.
+
+    Search pages are omitted when the resolved scope is ``none``. The returned
+    scopes are what a batch must pass as ``resolved_scopes`` so a later lookup
+    cannot add a search this count did not reserve.
+    """
+    subject, seeds = select_seeds(bookmarks, enrichment, post_id, seed_mode)
+    need = 0
+    rows = []
+    for target_id, seed_role, _relation in seeds:
+        created = local_created_at({"posts": stored_posts}, v1_value, target_id) if scope == "auto" else None
+        resolved = (decide_search_scope(created, now, full_archive_enabled=full_archive_enabled)
+                    if scope == "auto" else scope)
+        estimate_pages = 0 if resolved == "none" else pages
+        estimate = worst_case_estimate(walkup, estimate_pages, max_results)
+        need += int(estimate["max_requests"])
+        rows.append((target_id, seed_role, resolved, estimate))
+    return subject, seeds, need, tuple(rows)
+
+
 def worst_case_estimate(walkup: int, pages: int, max_results: int) -> dict[str, int | str]:
     """Upper bound for one seed. Overlap across requests is not subtracted.
 

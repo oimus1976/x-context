@@ -21,6 +21,7 @@ from . import bookmark_enrichment
 from . import bookmark_threads
 from . import bookmark_threads_v2
 from . import kb_export
+from . import live_run
 
 from .credential_lifecycle import (
     Clock,
@@ -132,6 +133,14 @@ def _build_parser() -> argparse.ArgumentParser:
     auth_parser = subparsers.add_parser("auth", add_help=True, allow_abbrev=False)
     auth_subparsers = auth_parser.add_subparsers(dest="auth_command", required=True)
     auth_subparsers.add_parser("login", add_help=True, allow_abbrev=False)
+    # M2. Prints the live-run plan. Does not call X unless --confirm-live-run.
+    live_parser = subparsers.add_parser("live-run", add_help=True, allow_abbrev=False)
+    live_parser.add_argument("--max-bookmarks", type=int, required=True)
+    live_parser.add_argument("--max-requests", type=int, required=True)
+    live_parser.add_argument("--output", required=True,
+                             help="existing directory that would receive the PARA export")
+    live_parser.add_argument("--confirm-live-run", action="store_true",
+                             help="after the plan, run the bounded batch; omit to refuse")
     return parser
 
 
@@ -455,8 +464,14 @@ def _run_thread_capture_from_saved(
     # previous bookmark's Full-Archive search and skip the 1.1s gap.
     archive_pacing: list[float | None] = [None]
     for index, post_id in enumerate(chosen):
+        stored_posts = (v2_snapshot.value or {}).get("posts", {})
         try:
-            _subject, seeds = bookmark_threads_v2.select_seeds(store, extras, post_id, seed_mode)
+            _subject, seeds, need, plan_rows = bookmark_threads_v2.estimate_bookmark(
+                store, extras, post_id,
+                v1_value=v1_snapshot.value, stored_posts=stored_posts,
+                scope=scope, seed_mode=seed_mode, walkup=walkup, pages=pages,
+                max_results=args.max_results, now=now, full_archive_enabled=archive,
+            )
         except ThreadStoreError as exc:
             return emit({
                 "diagnostic": "error", "operation": "thread", "schema_version": "2",
@@ -464,20 +479,6 @@ def _run_thread_capture_from_saved(
                 "saved": saved, "not_attempted": len(chosen) - index,
                 "persistence_attempted": False, "persistence_succeeded": False,
             }, exc.category)
-        need = 0
-        plan_rows = []
-        stored_posts = (v2_snapshot.value or {}).get("posts", {})
-        for target_id, seed_role, _relation in seeds:
-            created = None
-            if scope == "auto":
-                created = bookmark_threads_v2.local_created_at(
-                    {"posts": stored_posts}, v1_snapshot.value, target_id)
-            resolved = (bookmark_threads_v2.decide_search_scope(
-                created, now, full_archive_enabled=archive) if scope == "auto" else scope)
-            estimate_pages = 0 if resolved == "none" else pages
-            estimate = bookmark_threads_v2.worst_case_estimate(walkup, estimate_pages, args.max_results)
-            need += int(estimate["max_requests"])
-            plan_rows.append((target_id, seed_role, resolved, estimate))
         # Hold the cap against the worst case, not the requests already sent,
         # so a cheap first bookmark cannot start a later one that might exceed it.
         if budget_used + need > max_requests:
@@ -565,6 +566,95 @@ def _run_thread_capture_from_saved(
         "provider_requests_attempted": requests_used,
         "saved": saved, "not_attempted": not_attempted,
         "persistence_attempted": True, "persistence_succeeded": True,
+    })
+    return 0
+
+
+def _run_live_run(
+    *,
+    args: argparse.Namespace,
+    environ: Mapping[str, str],
+    transport: Transport | None,
+    stdout: TextIO,
+    stderr: TextIO,
+) -> int:
+    """Print the live-run plan. Collect only when --confirm-live-run is set."""
+    walkup = bookmark_threads_v2.DEFAULT_MAX_WALKUP
+    pages = bookmark_threads_v2.DEFAULT_MAX_SEARCH_PAGES
+    max_results = bookmark_threads.DEFAULT_SEARCH_RESULTS
+    if (type(args.max_bookmarks) is not int
+            or not 1 <= args.max_bookmarks <= bookmark_threads_v2.MAX_BOOKMARKS
+            or type(args.max_requests) is not int
+            or not 1 <= args.max_requests <= bookmark_threads_v2.MAX_REQUESTS
+            or not isinstance(args.output, str) or not args.output):
+        _write_json_line(stderr, {
+            "diagnostic": "error", "operation": "live_run",
+            "error_category": "invalid_input", "provider_requests_attempted": 0,
+        })
+        return 2
+    try:
+        kb_export.assert_output_dir(Path(args.output))
+        store = bookmark_preflight(environ)
+        if store.value is None:
+            raise BookmarkStoreError("storage_error")
+        extras = bookmark_enrichment.preflight(store)
+        v1_snapshot = bookmark_threads.preflight(store)
+        v2_snapshot = bookmark_threads_v2.preflight(store)
+        plan = live_run.build_plan(
+            store, extras,
+            v1_value=v1_snapshot.value, v2_value=v2_snapshot.value,
+            max_bookmarks=args.max_bookmarks, max_requests=args.max_requests,
+            scope="auto", seed_mode="auto", walkup=walkup, pages=pages,
+            max_results=max_results, now=bookmark_threads_v2.utcnow(),
+            full_archive_enabled=bookmark_threads_v2.full_archive_enabled(dict(environ)),
+            refresh_partial=False, output_dir=str(Path(args.output)),
+        )
+    except (BookmarkStoreError, EnrichmentError, ThreadStoreError, kb_export.ExportError) as exc:
+        _write_json_line(stderr, {
+            "diagnostic": "error", "operation": "live_run",
+            "error_category": exc.category, "provider_requests_attempted": 0,
+        })
+        return _exit_code_for_category(exc.category)
+    except Exception:
+        _write_json_line(stderr, {
+            "diagnostic": "error", "operation": "live_run",
+            "error_category": "storage_error", "provider_requests_attempted": 0,
+        })
+        return 2
+    _write_json_line(stdout, plan)
+    if not args.confirm_live_run:
+        _write_json_line(stderr, {
+            "diagnostic": "error", "operation": "live_run",
+            "error_category": "confirm_required", "provider_requests_attempted": 0,
+            "refused": True,
+        })
+        return 2
+    batch = argparse.Namespace(
+        command="thread", thread_action="capture", post_id=None,
+        max_results=max_results, confirm_network_request=True, plan=False,
+        search_scope="auto", max_walkup_requests=walkup, max_search_pages=pages,
+        seed="auto", from_saved=True, only_missing=True, refresh_partial=False,
+        max_bookmarks=args.max_bookmarks, max_requests=args.max_requests,
+    )
+    code = _run_thread_capture_from_saved(
+        args=batch, environ=environ, transport=transport, stdout=stdout, stderr=stderr,
+    )
+    if code != 0:
+        return code
+    try:
+        counts = kb_export.export_store(
+            store, Path(args.output), full_text=False,
+            only_ids=frozenset(plan["started_ids"]),
+        )
+    except (BookmarkStoreError, kb_export.ExportError) as exc:
+        _write_json_line(stderr, {
+            "diagnostic": "error", "operation": "live_run",
+            "error_category": exc.category, "provider_requests_attempted": 0,
+        })
+        return _exit_code_for_category(exc.category)
+    _write_json_line(stdout, {
+        "operation": "live_run", "exported": counts["exported"],
+        "skipped": counts["skipped"], "output_dir": plan["output_dir"],
     })
     return 0
 
@@ -1051,6 +1141,12 @@ def main(
             "error_category": category, "external_requests_attempted": attempted,
         })
         return 2
+
+    if args.command == "live-run":
+        return _run_live_run(
+            args=args, environ=selected_environ, transport=transport,
+            stdout=selected_stdout, stderr=selected_stderr,
+        )
 
     if args.command == "thread":
         return _run_thread_capture(

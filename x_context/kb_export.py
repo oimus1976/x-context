@@ -145,7 +145,13 @@ def _write_new(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def export_store(snapshot: StoreSnapshot, output: Path, *, full_text: bool = False) -> dict[str, int]:
+def export_store(
+    snapshot: StoreSnapshot,
+    output: Path,
+    *,
+    full_text: bool = False,
+    only_ids: frozenset[str] | None = None,
+) -> dict[str, int]:
     """Write one Markdown file per new bookmark and update the id ledger."""
     if not isinstance(snapshot, StoreSnapshot) or snapshot.value is None:
         raise ExportError("storage_error")
@@ -160,6 +166,8 @@ def export_store(snapshot: StoreSnapshot, output: Path, *, full_text: bool = Fal
     skipped = 0
     new_ids: list[str] = []
     for item in snapshot.value["items"]:
+        if only_ids is not None and item["id"] not in only_ids:
+            continue
         if item["id"] in known_set:
             skipped += 1
             continue
