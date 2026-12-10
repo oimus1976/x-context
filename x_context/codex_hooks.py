@@ -76,9 +76,90 @@ _HTTP_TOKEN = re.compile(
 )
 
 
+_MD_SPACE = " \t\r\n"
+
+
+def _skip_space(text, i):
+    while i < len(text) and text[i] in _MD_SPACE:
+        i += 1
+    return i
+
+
+def _delimited_end(text, i, end, *, allow_newline):
+    """Find the first unescaped closer; do not unescape a URL for comparison."""
+    while i < len(text):
+        if text[i] == end:
+            return i
+        if not allow_newline and text[i] in "\r\n<>":
+            break
+        i += 2 if text[i] == "\\" else 1
+    return None
+
+
+def _inline_destination(text, start):
+    """Recognize a bare/angle destination and optional quoted/parenthesized title."""
+    i = _skip_space(text, start)
+    if i == len(text):
+        return None
+    if text[i] == "<":
+        end = _delimited_end(text, i + 1, ">", allow_newline=False)
+        if end is None:
+            return None
+        target = text[i + 1:end]
+        i = end + 1
+    else:
+        begin, depth = i, 0
+        while i < len(text) and text[i] not in _MD_SPACE:
+            char = text[i]
+            if char == "\\":
+                i += 2
+                continue
+            if char == ")" and depth == 0:
+                break
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            i += 1
+        if depth or i > len(text):
+            return None
+        target = text[begin:i]
+    after = _skip_space(text, i)
+    if after < len(text) and text[after] == ")":
+        return after + 1, target
+    if after == i or after == len(text) or text[after] not in "\"'(":
+        return None
+    closer = ")" if text[after] == "(" else text[after]
+    title_end = _delimited_end(text, after + 1, closer, allow_newline=True)
+    if title_end is None:
+        return None
+    after = _skip_space(text, title_end + 1)
+    return (after + 1, target) if after < len(text) and text[after] == ")" else None
+
+
+def _mask_inline_links(text, url):
+    """Keep prose separate from link targets/titles; ambiguous markup fails closed."""
+    pieces, cursor, exact = [], 0, False
+    while (marker := text.find("](", cursor)) != -1:
+        begin = text.rfind("[", cursor, marker)
+        label = text[begin + 1:marker].strip("\x00" + _MD_SPACE) if begin != -1 else ""
+        pieces.extend((text[cursor:begin if begin != -1 else marker], "\x00"))
+        found = _inline_destination(text, marker + 2)
+        if found is None:
+            return "".join(pieces), exact
+        cursor, target = found
+        # An image destination and an invisible/escaped link label are not citations.
+        if target == url and label and (begin == 0 or text[begin - 1] not in "!\\"):
+            exact = True
+    pieces.append(text[cursor:])
+    return "".join(pieces), exact
+
+
 def _cited(answer, url):
-    # Leave a non-space barrier so a comment cannot join or separate URL fragments.
-    visible = _HTML_COMMENT.sub("\x00", answer)
+    # Leave a non-space barrier so comments cannot manufacture a URL.
+    visible, exact_link = _mask_inline_links(_HTML_COMMENT.sub("\x00", answer), url)
+    if exact_link:
+        return True
     for match in _HTTP_TOKEN.finditer(visible):
         prefix = match.start()
         while prefix and visible[prefix - 1] in '\x00<(["':
@@ -92,7 +173,7 @@ def _cited(answer, url):
             return True
         # Treat terminal punctuation in bare prose as punctuation, not query/fragment
         # syntax. A Markdown link or autolink destination itself must stay exact.
-        if token.rstrip(".,;!:") != url:
+        if token.rstrip(".,;!:\x00") != url:
             continue
         start = match.start()
         while start and visible[start - 1] in " \t\r\n":

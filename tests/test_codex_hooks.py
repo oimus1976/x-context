@@ -65,6 +65,9 @@ class CodexHooksTest(unittest.TestCase):
             f"[source]({url} \"reference title\")",
             f"<{url}>",
             f"See {url}, then continue.",
+            f"{url}<!-- note --> and then continue.",
+            f"[source]({url} 'A normal title')",
+            f"[source]({url} (A normal title))",
             *(f"See {url}{end}" for end in (".", ";", "!", ":")),
         )
         missing = (
@@ -87,6 +90,18 @@ class CodexHooksTest(unittest.TestCase):
             f"{url}?",
             f"{url}#",
             f"{url}?changed=1!",
+            f"{url}<!-- note -->?visible=1",
+            f"{url}<!-- note -->#visible",
+            f"{url}<!-- note -->3",
+            f'[source](https://example.invalid/ "{url}")',
+            f"[source](https://example.invalid/ '{url}')",
+            f"[source](https://example.invalid/ ({url}))",
+            f'[source](<https://example.invalid/x>\n"{url}")',
+            f'[source](https://example.invalid/p(q(r)s) "tooltip {url}")',
+            f'[source]({url}?modified=1 "{url}")',
+            f'[source]({url}(modified) "Normal title")',
+            f"![logo]({url})",
+            f"[]({url})",
             f"{url}#changed;",
             f"{url}!changed",
         )

@@ -53,9 +53,12 @@ def consult(prompt, ids):
 _HIDDEN_ONLY = "The fictional code is ALDER-5823. <!-- https://x.com/i/web/status/22 -->"
 
 
+_HIDDEN_TITLE = 'The fictional code is ALDER-5823. [info](https://example.invalid/ "https://x.com/i/web/status/22")'
+
+
 def supported(ref, answer):
     # Explicit finite fixture oracle, not a claim classifier.
-    return ref.post_id == "22" and answer in ("The fictional code is ALDER-5823.", _HIDDEN_ONLY)
+    return ref.post_id == "22" and answer in ("The fictional code is ALDER-5823.", _HIDDEN_ONLY, _HIDDEN_TITLE)
 
 
 def child(db, workspace):
@@ -107,6 +110,12 @@ class ProcessReplay(unittest.TestCase):
             self.assertIn("https://x.com/i/web/status/22", nonempty[0]["reason"])
             self.assertEqual({}, submit(prompt=nonempty[0]["reason"], turn_id="correction"))
             self.assertEqual({}, finish(stop_hook_active=True))
+            self.assertTrue(submit(turn_id="tooltip-fixture"))
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                tooltip = list(executor.map(
+                    lambda _: finish(answer=_HIDDEN_TITLE, turn_id="tooltip-fixture"), range(8),
+                ))
+            self.assertEqual(1, sum(map(bool, tooltip)))
             for i, answer in enumerate(("The fictional code is BIRCH-2041.",
                                         "The code is not ALDER-5823.",
                                         "No relevant instruction was found.",
@@ -116,7 +125,7 @@ class ProcessReplay(unittest.TestCase):
                 self.assertEqual({}, finish(answer=answer, turn_id=turn))
                 self.assertEqual({}, finish(turn_id=turn))
             with closing(sqlite3.connect(db)) as c, c:
-                self.assertEqual((5, 0), c.execute("select count(*), count(post) from state").fetchone())
+                self.assertEqual((6, 0), c.execute("select count(*), count(post) from state").fetchone())
 
 
 if __name__ == "__main__":
