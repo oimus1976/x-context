@@ -56,6 +56,52 @@ class CodexHooksTest(unittest.TestCase):
                 ))
         self.supports.assert_not_called()
 
+    def test_visible_citation_vs_html_comments_and_punctuation(self):
+        url = "https://x.com/i/web/status/22"
+        visible = (
+            f"<!-- hidden https://example.invalid/ --> [source]({url})",
+            f"<!-- hidden -->{url}",
+            f"[source](<{url}>)",
+            f"[source]({url} \"reference title\")",
+            f"<{url}>",
+            f"See {url}, then continue.",
+            *(f"See {url}{end}" for end in (".", ";", "!", ":")),
+        )
+        missing = (
+            f"<!-- {url} -->",
+            f"<!-- multiline\n{url}\n-->",
+            f"<!-- unclosed\n{url}",
+            f"prefix<!-- ignored -->{url}",
+            f"https://example.invalid/<!-- ignored -->{url}",
+            f"https://x.com/i/web/status/2<!-- ignored -->2",
+            f"prefix{url}",
+            f"ref={url}",
+            f"https://example.invalid/?source={url},",
+            f"https://example.invalid/?source=<{url}>",
+            f"https://example.invalid/?source=({url})",
+            f"https://example.invalid/?source=[{url}]",
+            f'https://example.invalid/?source="{url}"',
+            f"{url.replace('https:', 'http:')}",
+            f"[source]({url},)",
+            f"<{url}.>",
+            f"{url}?",
+            f"{url}#",
+            f"{url}?changed=1!",
+            f"{url}#changed;",
+            f"{url}!changed",
+        )
+        for expectation, cases in (("present", visible), ("missing", missing)):
+            for i, citation in enumerate(cases):
+                with self.subTest(expectation=expectation, citation=citation):
+                    event = {"turn_id": f"{expectation}-{i}"}
+                    self.assertTrue(self.submit(event=event))
+                    stop_result = self.finish(f"ALDER-5823. {citation}", event=event)
+                    if expectation == "present":
+                        self.assertEqual({}, stop_result)
+                    else:
+                        self.assertEqual("block", stop_result["decision"])
+                    self.assertEqual({}, self.finish(event=event))
+
     def test_altered_citations_do_not_satisfy(self):
         for i, suffix in enumerate(("3", "/other", "?query=1", "#section")):
             event = {"turn_id": f"fake-{i}"}

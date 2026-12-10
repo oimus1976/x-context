@@ -50,9 +50,12 @@ def consult(prompt, ids):
     return None
 
 
+_HIDDEN_ONLY = "The fictional code is ALDER-5823. <!-- https://x.com/i/web/status/22 -->"
+
+
 def supported(ref, answer):
     # Explicit finite fixture oracle, not a claim classifier.
-    return ref.post_id == "22" and answer == "The fictional code is ALDER-5823."
+    return ref.post_id == "22" and answer in ("The fictional code is ALDER-5823.", _HIDDEN_ONLY)
 
 
 def child(db, workspace):
@@ -98,7 +101,7 @@ class ProcessReplay(unittest.TestCase):
             self.assertEqual({}, finish(session_id="other-session"))
             self.assertEqual({}, finish(turn_id="other-turn"))
             with ThreadPoolExecutor(max_workers=4) as executor:
-                decisions = list(executor.map(lambda _: finish(), range(8)))
+                decisions = list(executor.map(lambda _: finish(answer=_HIDDEN_ONLY), range(8)))
             nonempty = [result for result in decisions if result]
             self.assertEqual(1, len(nonempty))
             self.assertIn("https://x.com/i/web/status/22", nonempty[0]["reason"])

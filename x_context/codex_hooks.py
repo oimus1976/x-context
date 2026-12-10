@@ -68,11 +68,36 @@ def _key(event, workspace, granted):
     return expected, session, turn
 
 
+_HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+_URL_PREFIX_CHARS = r"[\w./@%:+?&=#\\-]"
+_URL_PREFIX = re.compile(_URL_PREFIX_CHARS)
+_HTTP_TOKEN = re.compile(
+    rf'(?<!{_URL_PREFIX_CHARS})https?://[^\s<>()\[\]"\u3001\u3002\u300d\u300f\uff09]+'
+)
+
+
 def _cited(answer, url):
-    # Consume complete HTTP(S) tokens; a URL nested in a query is not a citation.
-    for match in re.finditer(r'https?://[^\s<>()\[\]"\u3001\u3002\u300d\u300f\uff09]+', answer):
+    # Leave a non-space barrier so a comment cannot join or separate URL fragments.
+    visible = _HTML_COMMENT.sub("\x00", answer)
+    for match in _HTTP_TOKEN.finditer(visible):
+        prefix = match.start()
+        while prefix and visible[prefix - 1] in '\x00<(["':
+            prefix -= 1
+        # Wrapping a URL in brackets does not detach it from a preceding URL or
+        # assignment, but genuine Markdown link destinations start after "](".
+        if prefix and _URL_PREFIX.fullmatch(visible[prefix - 1]):
+            continue
         token = match.group()
-        if token == url or token == url + ".":
+        if token == url:
+            return True
+        # Treat terminal punctuation in bare prose as punctuation, not query/fragment
+        # syntax. A Markdown link or autolink destination itself must stay exact.
+        if token.rstrip(".,;!:") != url:
+            continue
+        start = match.start()
+        while start and visible[start - 1] in " \t\r\n":
+            start -= 1
+        if not visible.endswith(("<", "]("), 0, start):
             return True
     return False
 
