@@ -155,9 +155,66 @@ def _mask_inline_links(text, url):
     return "".join(pieces), exact
 
 
+_REFERENCE_PREFIX = re.compile(r"^[ \t]*(?:(?:>[ \t]*)|(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)*")
+_REFERENCE_LABEL = re.compile(r"^\[(?:\\[^\r\n]|[^\[\]\\\r\n]){1,999}\]:")
+_REFERENCE_DESTINATION = re.compile(r"<[^<>\r\n]*>|[^ \t\r\n]+")
+
+
+def _reference_line(line):
+    return _REFERENCE_PREFIX.sub("", line, count=1).rstrip("\r")
+
+
+def _mask_reference_definitions(text):
+    """Reference definitions are metadata, not visible prose or inline links."""
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        line = _reference_line(lines[i])
+        label = _REFERENCE_LABEL.match(line)
+        if label is None:
+            i += 1
+            continue
+        lines[i] = "\x00"
+        payload = line[label.end():].lstrip(" \t")
+        if not payload and i + 1 < len(lines):
+            payload = _reference_line(lines[i + 1])
+            if payload and not _REFERENCE_LABEL.match(payload):
+                i += 1
+                lines[i] = "\x00"
+        dest = _REFERENCE_DESTINATION.match(payload)
+        if dest is not None:
+            remainder = payload[dest.end():]
+            title = remainder.lstrip(" \t") if remainder[:1] in (" ", "\t") else ""
+            end_line = i
+            if not remainder.strip() and i + 1 < len(lines):
+                title = _reference_line(lines[i + 1])
+                end_line = i + 1
+            if title and title[0] in "\"'(":
+                closer = ")" if title[0] == "(" else title[0]
+                position = 1
+                while True:
+                    end = _delimited_end(title, position, closer, allow_newline=True)
+                    if end is not None:
+                        if not title[end + 1:].strip():
+                            while i < end_line:
+                                i += 1
+                                lines[i] = "\x00"
+                        break
+                    end_line += 1
+                    if end_line >= len(lines):
+                        break
+                    title = _reference_line(lines[end_line])
+                    if not title.strip() or _REFERENCE_LABEL.match(title):
+                        break
+                    position = 0
+        i += 1
+    return "\n".join(lines)
+
+
 def _cited(answer, url):
     # Leave a non-space barrier so comments cannot manufacture a URL.
-    visible, exact_link = _mask_inline_links(_HTML_COMMENT.sub("\x00", answer), url)
+    prose = _mask_reference_definitions(_HTML_COMMENT.sub("\x00", answer))
+    visible, exact_link = _mask_inline_links(prose, url)
     if exact_link:
         return True
     for match in _HTTP_TOKEN.finditer(visible):

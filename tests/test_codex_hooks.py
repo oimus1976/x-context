@@ -117,6 +117,38 @@ class CodexHooksTest(unittest.TestCase):
                         self.assertEqual("block", stop_result["decision"])
                     self.assertEqual({}, self.finish(event=event))
 
+    def test_reference_definitions_are_not_visible_citations(self):
+        url = "https://x.com/i/web/status/22"
+        other = "https://example.invalid/"
+        missing = (
+            f'[info][source]\n\n[source]: {other} "{url}"',
+            f"[source]: {other} '{url}'",
+            f"[source]: {other} ({url})",
+            f'[source]: <{other}>\n  "{url}"',
+            f'[source]: <{other}>\n  "link <{url}>"',
+            f'[source]:\n  <{other}>\n  "Title first line\n  {url}\n  last line"',
+            f'> [source]: {other}\n> "{url}"',
+            f"[source]: {url}",
+            f"[source]:\n  <{url}>",
+            f'[source]: {other} "hidden \\"quote\\" {url}"',
+        )
+        visible = (
+            f'[source]: {other} "title"\n\nReference: {url}',
+            f'[source]: {other} "{url}"\n\n[visible]({url})',
+            f'[source]: {other}\n\nReference: {url}',
+            f'[source]: {other} "title"\nReference: {url}',
+        )
+        for expected, cases in (("missing", missing), ("present", visible)):
+            for i, citation in enumerate(cases):
+                with self.subTest(expected=expected, citation=citation):
+                    event = {"turn_id": f"ref-{expected}-{i}"}
+                    self.assertTrue(self.submit(event=event))
+                    result = self.finish(f"ALDER-5823.\n\n{citation}", event=event)
+                    if expected == "missing":
+                        self.assertEqual("block", result.get("decision"))
+                    else:
+                        self.assertEqual({}, result)
+
     def test_altered_citations_do_not_satisfy(self):
         for i, suffix in enumerate(("3", "/other", "?query=1", "#section")):
             event = {"turn_id": f"fake-{i}"}
