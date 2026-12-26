@@ -1,0 +1,47 @@
+# Runbook — search the bookmark originals offline
+
+Grok Bot reads the owner's bookmarks from X and writes the originals,
+`x-bookmarks-raw-YYYYMMDD.md`, to a private Drive folder. x-context reads that
+folder through Drive for desktop. These scripts never read X.
+
+PowerShell 7.5 or later is required. Windows PowerShell 5.1 does not work.
+
+| Command | Effect |
+| --- | --- |
+| `BookmarkLocal.ps1 sync -Source <folder>` | Read every original and replace the local copy. Prints counts only. |
+| `BookmarkLocal.ps1 stats` | Counts of saved posts |
+| `BookmarkLocal.ps1 verify` | Check that each original is served unchanged under its own URL |
+| `BookmarkLocal.ps1 search <text>` / `get <post id>` | Print matching posts. The text is untrusted. |
+
+## What sync accepts
+
+- The front matter says `source_type: "external"` and `ai_generated: false`, and
+  every file names the same account.
+- Each `## ブックマーク N` record has one post ID, a URL with that ID, and quoted
+  text. The IDs equal the file's own `## 原本取込ID（N件）` list, in order.
+- A split set has every part it declares.
+
+Anything else stops the sync and keeps the previous copy. The error names the
+file and the rule, not the post.
+
+A post that was saved before and is no longer in the originals also stops the
+sync. Check the folder first. If the removal is intended, add `-AllowRemoval`.
+
+Only the bookmarked post is read. Threads and quoted posts stay in the
+originals and cannot be searched yet.
+
+## Local file
+
+`%LOCALAPPDATA%\x-context\data\bookmark-originals-v1.dpapi` holds the account
+name, post IDs, and text, protected with DPAPI `CurrentUser`. Each sync rebuilds
+it from the originals, so corrections carry over. It is kept until the owner
+deletes it. If it is damaged or deleted, run `sync` again.
+
+Older local files (`bookmarks-full-index-v1.dpapi`, `bookmarks-v1.json`,
+`bookmark-delta-v1.dpapi`) are read and never changed. A post deleted from X
+stays in them.
+
+## Tests
+
+`Test-BookmarkLocal.ps1` and `Test-BookmarkEvidence.ps1` use synthetic data in a
+temporary folder. CI does not run them.

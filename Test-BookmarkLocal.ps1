@@ -1,43 +1,102 @@
-# Synthetic local test. No user store and no network.
+#requires -Version 7.5
+# Synthetic local test. No user store, no Drive folder and no network.
 $ErrorActionPreference='Stop'
+$script=Join-Path $PSScriptRoot 'BookmarkLocal.ps1'
 $root=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())
 $previous=$env:LOCALAPPDATA
+function Assert($ok,$name){if(!$ok){throw "FAILED: $name"};"ok $name"}
+function Assert-Stops($name,$reason,[scriptblock]$run){
+    $message=''
+    $before=if(Test-Path $saved){(Get-FileHash $saved).Hash}
+    try {& $run | Out-Null} catch {$message=$_.Exception.Message}
+    $after=if(Test-Path $saved){(Get-FileHash $saved).Hash}
+    Assert ($message.Contains($reason)) "$name stops"
+    Assert ($before -ceq $after -and !(Get-ChildItem $dir -Filter 'bookmark-originals-v1.dpapi.*-*')) "$name keeps the saved file"
+    Assert (!$message.Contains('秘密の本文')) "$name hides the text"
+}
+function New-Record($n,$id,$text,$extra=''){
+    $quoted=($text.Split("`n") | ForEach-Object {if($_){"> $_"}else{'>'}}) -join "`n"
+    "## ブックマーク $n`n`n### @user_$n（表示 $n）`n`n- 投稿ID: $id`n- 投稿日時: 2026-01-01 00:00:00`n- URL: https://x.com/user_$n/status/$id`n- 原文:`n$quoted`n$extra`n---`n`n"
+}
+$fence='```'
+function New-Original($records,$ids,$part='',$account='@owner'){
+    $partLine=if($part){"part: $part`n"}
+    "---`nsource_type: `"external`"`nai_generated: false`nfetched_at: `"2026-01-01`"`naccount: `"$account`"`n$partLine---`n`n# 原本`n`n"+($records -join '')+"## 原本取込ID（$(@($ids).Count)件）`n`n$fence`n$($ids -join "`n")`n$fence`n`n## 連投ID`n`n$fence`n101: 901`n$fence`n"
+}
 try {
     $env:LOCALAPPDATA=$root
     $dir=Join-Path $root 'x-context/data'
-    New-Item -ItemType Directory $dir | Out-Null
+    $drive=Join-Path $root 'drive'
+    $saved=Join-Path $dir 'bookmark-originals-v1.dpapi'
+    New-Item -ItemType Directory $dir,$drive | Out-Null
     function Write-Fixture($name,$value){
         $bytes=[Text.Encoding]::UTF8.GetBytes(($value|ConvertTo-Json -Depth 6))
         [IO.File]::WriteAllBytes((Join-Path $dir $name),[Security.Cryptography.ProtectedData]::Protect($bytes,$null,'CurrentUser'))
     }
-    $source=Get-Content (Join-Path $PSScriptRoot 'BookmarkLocal.ps1') -Raw
-    $start=$source.IndexOf('function Read-Page(')
-    $end=$source.IndexOf('$lock=')
-    if($start -lt 0 -or $end -le $start){throw 'invalid fixture boundary'}
-    $mock=@"
-function Read-Page(`$cursor){
-    Add-Content (Join-Path `$env:LOCALAPPDATA 'calls') 'one'
-    @{operation='bookmarks';subject=@{id=`$fixtureOwner};items=@(@{id='1';text='existing'},@{id='999';text='新規テスト'});page=@{complete=`$true;next_token=`$null}}
+    function Write-Original($name,$text){[IO.File]::WriteAllText((Join-Path $drive $name),$text)}
+    Write-Fixture 'bookmarks-full-index-v1.dpapi' @{schema=1;identity='42';items=@{'1'='索引の投稿';'101'='短い版'}}
+    '{"subject":{"id":"42"},"items":[{"id":"2","text":"手元の投稿"},{"id":"3","text":""}]}' | Set-Content (Join-Path $dir 'bookmarks-v1.json')
+    Write-Fixture 'bookmark-delta-v1.dpapi' @{owner='42';items=@{'4'='差分の投稿'};archive=@{'5'='以前の原本'}}
+
+    Assert ((& $script stats) -ceq 'total=5 local=5 originals=0 originalsOnly=0') 'works before the first sync, skips a post without text'
+
+    $thread="`n#### 連投（投稿者本人の自己返信、時系列、1件）`n`n##### 連投 1`n- 投稿ID: 901`n- 投稿日時: 2026-01-01 00:01:00`n- URL: https://x.com/user_1/status/901`n- 原文:`n> 連投だけの語`n"
+    $a=New-Record 1 101 "長い版の全文`n`n## ブックマーク 9`n- 投稿ID: 999`n終わり" $thread
+    $b=New-Record 2 102 'ガイド資料の投稿'
+    Write-Original 'x-bookmarks-raw-20260101.md' (New-Original @($a,$b) @(101,102))
+    Assert ((& $script sync -Source $drive) -ceq 'files=1 originals=2 added=2 changed=0 removed=0') 'first sync'
+    Assert ((& $script stats) -ceq 'total=6 local=5 originals=2 originalsOnly=1') 'stats'
+    $hit=& $script get 101 | ConvertFrom-Json
+    Assert ($hit.untrusted_text -ceq "長い版の全文`n`n## ブックマーク 9`n- 投稿ID: 999`n終わり") 'full text replaces the short copy, quoted headings stay text'
+    Assert ((& $script search 'ガイド資料'.Normalize('FormD') | ConvertFrom-Json).source -ceq 'https://x.com/i/web/status/102') 'search and citation'
+    Assert ((& $script search '連投だけの語') -ceq '[]' -and (& $script get 999) -ceq '[]') 'thread and quoted text make no record'
+    foreach($id in 1,2,4,5){Assert ((& $script get $id | ConvertFrom-Json).source.EndsWith("/$id")) "earlier post $id stays"}
+    Assert ((& $script verify) -ceq 'verified=2') 'verify'
+
+    $a2=New-Record 1 101 '訂正後の全文'
+    Write-Original 'x-bookmarks-raw-20260101.md' (New-Original @($a2,$b) @(101,102))
+    $p1=New-Original @(New-Record 1 103 '分割の一つ目') @(103) '1/2'
+    $p2=New-Original @(New-Record 2 104 '分割の二つ目') @(104) '2/2'
+    Write-Original 'x-bookmarks-raw-20260108-part1.md' $p1
+    Assert-Stops 'missing part' 'parts' {& $script sync -Source $drive}
+    Write-Original 'x-bookmarks-raw-20260108-part2.md' $p2
+    Assert ((& $script sync -Source $drive) -ceq 'files=3 originals=4 added=2 changed=1 removed=0') 'parts and a correction'
+    Assert ((& $script get 101 | ConvertFrom-Json).untrusted_text -ceq '訂正後の全文') 'correction is served'
+
+    $bad='x-bookmarks-raw-20260115.md'
+    $secret=New-Record 1 105 '秘密の本文'
+    $cases=[ordered]@{
+        'ID list mismatch'=@('ID list match',(New-Original @($secret) @(106)))
+        'cut file'=@('ID list match',(New-Original @($secret) @(105)).Split('## 原本取込ID')[0])
+        'URL of another post'=@('record URL',(New-Original @($secret.Replace('status/105','status/106')) @(105)))
+        'record without text'=@('record text',(New-Original @($secret.Replace('> 秘密の本文','')) @(105)))
+        'AI-written file'=@('source type',(New-Original @($secret) @(105)).Replace('ai_generated: false','ai_generated: true'))
+        'another account'=@('more than one account',(New-Original @($secret) @(105) '' '@other'))
+    }
+    foreach($name in $cases.Keys){
+        Write-Original $bad $cases[$name][1]
+        Assert-Stops $name $cases[$name][0] {& $script sync -Source $drive}
+    }
+    Remove-Item (Join-Path $drive $bad)
+    Write-Original 'x-bookmarks-raw-20260108-copy.md' $p1
+    Assert-Stops 'unexpected name' 'name' {& $script sync -Source $drive}
+    Remove-Item (Join-Path $drive 'x-bookmarks-raw-20260108-copy.md')
+    Assert-Stops 'missing folder' 'source folder' {& $script sync -Source (Join-Path $root 'none')}
+    Remove-Item (Join-Path $drive 'x-bookmarks-raw-20260108-part*.md')
+    Assert-Stops 'vanished originals' '2 saved posts are missing' {& $script sync -Source $drive}
+    $held=[IO.File]::Open("$saved.lock",'OpenOrCreate','ReadWrite','None')
+    try {Assert-Stops 'second sync at the same time' 'being used' {& $script sync -Source $drive -AllowRemoval}} finally {$held.Dispose()}
+    Assert ((& $script sync -Source $drive -AllowRemoval) -ceq 'files=1 originals=2 added=0 changed=0 removed=2') 'removal needs the switch'
+    Assert ((& $script get 103) -ceq '[]') 'removed post is gone'
+
+    Write-Fixture 'bookmark-delta-v1.dpapi' @{owner='43';items=@{'6'='別人'}}
+    $message=''
+    try {& $script search '別人'} catch {$message=$_.Exception.Message}
+    Assert ($message.Contains('validation failed')) 'another owner stops'
+    $code=Get-Content $script -Raw
+    Assert ($code -notmatch 'python|x_context\.|Invoke-(Web|Rest)|HttpClient|api\.x\.com') 'no path to X'
+    'PASS'
+} finally {
+    $env:LOCALAPPDATA=$previous
+    if(Test-Path $root){Remove-Item -Recurse -Force $root}
 }
-"@
-    $file=Join-Path $root 'fixture.ps1'
-    ($source.Substring(0,$start)+$mock+[Environment]::NewLine+$source.Substring($end)) | Set-Content $file
-    Write-Fixture 'bookmarks-full-index-v1.dpapi' @{schema=1;identity='42';items=@{'1'='existing'}}
-    '{"subject":{"id":"42"},"items":[]}' | Set-Content (Join-Path $dir 'bookmarks-v1.json')
-    $archive=@{}
-    2..4 | ForEach-Object {$archive[[string]$_]='保存済み'}
-    $state=@{owner='42';archive=$archive;items=@{}}
-    Write-Fixture 'bookmark-delta-v1.dpapi' $state
-    $fixtureOwner='43'
-    $failed=$false
-    try {& $file daily} catch {$failed=$_.Exception.Message -eq 'Bookmark validation failed'}
-    if(!$failed -or (& $file get 999) -ne '[]'){throw 'owner mismatch'}
-    if((& $file search '保存済み'|ConvertFrom-Json).Count -ne 3){throw 'archive lost'}
-    Write-Fixture 'bookmark-delta-v1.dpapi' $state
-    $fixtureOwner='42'
-    & $file daily
-    & $file daily
-    if(@(Get-Content (Join-Path $root 'calls')).Count -ne 2){throw 'duplicate call'}
-    if((& $file search '新規' | ConvertFrom-Json).source -ne 'https://x.com/i/web/status/999'){throw 'citation'}
-    & $file verify
-} finally {$env:LOCALAPPDATA=$previous}

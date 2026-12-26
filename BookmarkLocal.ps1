@@ -1,147 +1,170 @@
-# PowerShell 7.5+. Offline by default. Each explicit fetch reads ONE page.
-param([ValidateSet('stats','import','daily','first','next','search','get','verify')]$Mode='stats',
-      [string]$Query='', [string[]]$Files, [string[]]$Hashes,
-      [int[]]$ExpectedCounts) # import only: file 1 posts, file 2 posts, posts not yet saved, posts already saved
+#requires -Version 7.5
+# Offline lookup of the owner's saved bookmarks. No mode reads X.
+# sync reads the Markdown originals that another agent writes to a Drive folder.
+param([ValidateSet('stats','sync','search','get','verify')]$Mode='stats',
+      [string]$Query='', [string]$Source='', [switch]$AllowRemoval)
 $ErrorActionPreference='Stop'
 $dir=Join-Path $env:LOCALAPPDATA 'x-context/data'
 $delta=Join-Path $dir 'bookmark-delta-v1.dpapi'
-function Require-Valid($ok) { if(!$ok){throw 'Bookmark validation failed'} }
+$originals=Join-Path $dir 'bookmark-originals-v1.dpapi'
+function Require-Valid($ok,$reason='store') { if(!$ok){throw "Bookmark validation failed: $reason"} }
 function Read-Protected($path) {
     $bytes=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($path),$null,'CurrentUser')
     [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable -DateKind String
 }
 function Add-Posts($map,$items) {
+    Require-Valid ($items -is [Collections.IDictionary])
     foreach($key in $items.Keys){
-        Require-Valid ($key -cmatch '^[0-9]+$' -and $items[$key] -is [string] -and $items[$key].Trim().Length)
-        $map[$key]=$items[$key]
+        Require-Valid ($key -cmatch '\A[0-9]+\z' -and $items[$key] -is [string])
+        # A post without text cannot be searched. It must not block the others.
+        if($items[$key].Trim().Length){$map[$key]=$items[$key]}
     }
 }
-function Find-Posts($map,$term,$exact) {
+function Format-Hit($map,$key) {
+    [pscustomobject]@{source="https://x.com/i/web/status/$key";untrusted_text=$map[$key]}
+}
+function Find-Posts($map,$term) {
+    $needle=$term.Normalize()
     foreach($key in $map.Keys){
-        if($key -ceq $term -or (!$exact -and $map[$key].Contains($term,[StringComparison]::OrdinalIgnoreCase))){
-            [pscustomobject]@{source="https://x.com/i/web/status/$key";untrusted_text=$map[$key]}
-        }
+        if($key -ceq $term -or $map[$key].Normalize().Contains($needle,[StringComparison]::OrdinalIgnoreCase)){Format-Hit $map $key}
     }
 }
-function Save-State($state) {
-    $json=ConvertTo-Json -InputObject $state -Depth 6 -Compress
+# Errors name the file and the broken rule, never the post.
+function Read-Original($path) {
+    $name=[IO.Path]::GetFileName($path)
+    $lines=[IO.File]::ReadAllText($path,[Text.UTF8Encoding]::new($false,$true)).Replace("`r`n","`n").Split("`n")
+    $close=[Array]::IndexOf($lines,'---',1)
+    Require-Valid ($lines[0] -ceq '---' -and $close -gt 0) "$name front matter"
+    $meta=$lines[1..($close-1)] -join "`n"
+    Require-Valid ($meta -cmatch '(?m)^source_type: "external"$' -and $meta -cmatch '(?m)^ai_generated: false$') "$name source type"
+    $account=[regex]::Match($meta,'(?m)^account: "(@[A-Za-z0-9_]{1,15})"$').Groups[1].Value
+    Require-Valid $account "$name account"
+    $part=[regex]::Match($name,'-part([0-9]+)\.md\z').Groups[1].Value
+    $total=''
+    if($part){
+        $declared=[regex]::Match($meta,'(?m)^part: ([0-9]+)/([0-9]+)$')
+        Require-Valid ($declared.Success -and $declared.Groups[1].Value -ceq $part) "$name part"
+        $total=$declared.Groups[2].Value
+    }
+    # Post text is always quoted with '>', so it cannot start one of these headings.
+    $heads=@(for($i=$close+1;$i -lt $lines.Count;$i++){if($lines[$i].StartsWith('## ')){$i}})
+    $posts=[ordered]@{}
+    $listed=$null
+    for($h=0;$h -lt $heads.Count;$h++){
+        $end=if($h+1 -lt $heads.Count){$heads[$h+1]}else{$lines.Count}
+        $title=$lines[$heads[$h]]
+        $body=@(for($i=$heads[$h]+1;$i -lt $end;$i++){$lines[$i]})
+        if($title -cmatch '\A## 原本取込ID（([0-9]+)件）\s*\z'){
+            Require-Valid ($null -eq $listed) "$name ID list"
+            $count=[int]$Matches[1]
+            $listed=@($body | Where-Object {$_ -cmatch '\A[0-9]+\s*\z'} | ForEach-Object {$_.Trim()})
+            Require-Valid ($listed.Count -eq $count) "$name ID list count"
+        }
+        if($title -cnotmatch '\A## ブックマーク [0-9]+\s*\z'){continue}
+        # Threads and quoted posts start at '####'. Only the bookmarked post is kept.
+        $own=@(foreach($line in $body){if($line.StartsWith('####')){break};$line})
+        $id=@($own | Where-Object {$_ -cmatch '\A- 投稿ID: [0-9]+\s*\z'})
+        $url=@($own | Where-Object {$_ -cmatch '\A- URL: '})
+        $mark=@(for($i=0;$i -lt $own.Count;$i++){if($own[$i].TrimEnd() -ceq '- 原文:'){$i}})
+        Require-Valid ($id.Count -eq 1 -and $url.Count -eq 1 -and $mark.Count -eq 1) "$name record fields"
+        $id=$id[0].Substring(8).Trim()
+        Require-Valid ($url[0].Trim() -cmatch "\A- URL: https://x\.com/[A-Za-z0-9_]+/status/$id\z") "$name record URL"
+        $text=[Collections.Generic.List[string]]::new()
+        for($i=$mark[0]+1;$i -lt $own.Count -and $own[$i].StartsWith('>');$i++){$text.Add(($own[$i] -replace '\A> ?',''))}
+        $text=($text -join "`n").TrimEnd()
+        Require-Valid ($text.Trim().Length -and !$posts.Contains($id)) "$name record text"
+        $posts[$id]=$text
+    }
+    Require-Valid ($posts.Count -and $null -ne $listed -and ($listed -join ',') -ceq (@($posts.Keys) -join ',')) "$name ID list match"
+    @{account=$account;set=($name -replace '(-part[0-9]+)?\.md\z','');total=$total;posts=$posts}
+}
+function Read-Originals($folder) {
+    Require-Valid ($folder -and (Test-Path -LiteralPath $folder -PathType Container)) 'source folder'
+    $found=@(Get-ChildItem -LiteralPath $folder -File -Filter 'x-bookmarks-raw-*.md' | Sort-Object Name)
+    Require-Valid $found.Count 'no originals'
+    $files=@(foreach($file in $found){
+        Require-Valid ($file.Name -cmatch '\Ax-bookmarks-raw-[0-9]{8}(-part[0-9]+)?\.md\z') "$($file.Name) name"
+        Read-Original $file.FullName
+    })
+    Require-Valid (@($files.account | Select-Object -Unique).Count -eq 1) 'more than one account'
+    # A part that Drive has not delivered yet must stop the sync.
+    foreach($group in ($files | Group-Object {$_.set})){
+        $totals=@($group.Group.total | Select-Object -Unique)
+        $expected=if($totals[0]){[int]$totals[0]}else{1}
+        Require-Valid ($totals.Count -eq 1 -and $group.Count -eq $expected) "$($group.Name) parts"
+    }
+    $posts=@{}
+    foreach($file in $files){foreach($id in $file.posts.Keys){$posts[$id]=$file.posts[$id]}}
+    @{schema=1;account=$files[0].account;files=$files.Count;items=$posts}
+}
+function Save-Originals($state) {
+    $json=ConvertTo-Json -InputObject $state -Depth 4 -Compress
     $data=[Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($json),$null,'CurrentUser')
-    $tmp=$delta+'.'+[guid]::NewGuid()
-    [IO.File]::WriteAllBytes($tmp,$data)
-    $check=Read-Protected $tmp
-    Require-Valid ((ConvertTo-Json -InputObject $check -Depth 6 -Compress) -ceq $json)
-    [IO.File]::Move($tmp,$delta,$true)
-}
-function Import-Archive($paths,$digests,$expected,$known,$archive) {
-    Require-Valid ($paths.Count -eq 2 -and $digests.Count -eq 2 -and $expected.Count -eq 4 -and $expected[2] -gt 0)
-    $records=@{}
-    for($j=0;$j -lt 2;$j++){
-        $md=[IO.File]::ReadAllText($paths[$j]).Replace("`r","")
-        $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($md.Trim())))
-        Require-Valid ($hash -ceq $digests[$j])
-        $sections=$md -split '(?m)^## ブックマーク [0-9]+ *$'
-
-        Require-Valid ($sections.Count -eq $expected[$j]+1)
-        foreach($section in $sections[1..($sections.Count-1)]){
-            $id=[regex]::Match($section,'(?m)^- 投稿ID: ([0-9]+) *$').Groups[1].Value
-            $urlId=[regex]::Match($section,'(?m)^- URL: https://(?:www\.)?x\.com/[^/\n]+/status/([0-9]+)').Groups[1].Value
-            $quote=[regex]::Match($section,'(?m)^- 原文: *\n((?:>[^\n]*\n?)+)').Groups[1].Value
-            $body=($quote -replace '(?m)^> ?','').TrimEnd()
-            Require-Valid ($id -and $id -ceq $urlId -and $body -and !$records.Contains($id))
-            $records[$id]=$body
-        }
-    }
-    $missing=@($records.Keys | Where-Object {!$known.Contains($_)})
-    Require-Valid ($missing.Count -eq $expected[2] -and $known.Count -eq $expected[3])
-    foreach($key in $missing){$archive[$key]=$records[$key]}
-    Add-Posts $known $archive
-}
-function Read-Page($cursor) {
-    $oldEncoding=[Console]::OutputEncoding
-    [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-    Push-Location $PSScriptRoot
+    $tmp=$originals+'.'+[guid]::NewGuid()
     try {
-        $python=Join-Path $env:LOCALAPPDATA 'Programs/Python/Python312/python.exe'
-        $py='import sys,json,os; sys.path.insert(0,os.getcwd()); from x_context.cli import main; t=json.load(sys.stdin); sys.exit(main(["bookmarks","--max-results","100"]+(["--page-token="+t] if t else [])))'
-        $raw=(ConvertTo-Json -InputObject $cursor -Compress) | & $python -I -X utf8 -B -c $py
-        if($LASTEXITCODE){throw 'Page read failed'}
-        $raw | ConvertFrom-Json -AsHashtable -DateKind String
-    } finally {Pop-Location;[Console]::OutputEncoding=$oldEncoding}
+        $stream=[IO.FileStream]::new($tmp,'CreateNew','Write','None')
+        try {$stream.Write($data,0,$data.Length);$stream.Flush($true)} finally {$stream.Dispose()}
+        $check=Read-Protected $tmp
+        Require-Valid ($check.items.Count -eq $state.items.Count) 'read back'
+        foreach($id in $state.items.Keys){Require-Valid ($check.items[$id] -ceq $state.items[$id]) 'read back'}
+        [IO.File]::Move($tmp,$originals,$true)
+    } finally {if([IO.File]::Exists($tmp)){[IO.File]::Delete($tmp)}}
 }
-$lock=[IO.File]::Open("$delta.lock",'OpenOrCreate','ReadWrite','None')
-try {
-    $base=Read-Protected (Join-Path $dir 'bookmarks-full-index-v1.dpapi')
-    $localStore=Get-Content -Raw -Encoding utf8 (Join-Path $dir 'bookmarks-v1.json') | ConvertFrom-Json -AsHashtable -DateKind String
-    Require-Valid ($base.schema -eq 1 -and $base.identity -cmatch '^[0-9]+$' -and $base.identity -ceq $localStore.subject.id)
-    $all=@{}
-    Add-Posts $all $base.items
-    foreach($post in $localStore.items){Add-Posts $all @{($post.id)=$post.text}}
-    $state=@{owner=$base.identity;items=@{};cursor=$null;seen=@{};pages=0}
-    if(Test-Path -LiteralPath $delta -ErrorAction Stop){
-        $state=Read-Protected $delta
-        Require-Valid ($state.owner -ceq $base.identity -and $state.items -is [Collections.IDictionary])
-        Add-Posts $all $state.items
-    }
+function Read-SavedOriginals {
+    if(!(Test-Path -LiteralPath $originals -ErrorAction Stop)){return $null}
+    $saved=Read-Protected $originals
+    Require-Valid ($saved.schema -eq 1 -and $saved.account -is [string] -and $saved.items -is [Collections.IDictionary] -and $saved.items.Count)
+    $saved
+}
+if($Mode -eq 'sync'){
+    $lock=[IO.File]::Open("$originals.lock",'OpenOrCreate','ReadWrite','None')
+    try {
+        $state=Read-Originals $Source
+        $saved=Read-SavedOriginals
+        $before=if($saved){$saved.items}else{@{}}
+        Require-Valid (!$saved -or $saved.account -ceq $state.account) 'account changed'
+        $removed=@($before.Keys | Where-Object {!$state.items.Contains($_)}).Count
+        Require-Valid ($AllowRemoval -or !$removed) "$removed saved posts are missing from the originals"
+        $added=@($state.items.Keys | Where-Object {!$before.Contains($_)}).Count
+        $changed=@($state.items.Keys | Where-Object {$before.Contains($_) -and $before[$_] -cne $state.items[$_]}).Count
+        Save-Originals $state
+        "files=$($state.files) originals=$($state.items.Count) added=$added changed=$changed removed=$removed"
+    } finally {$lock.Dispose()}
+    return
+}
+$base=Read-Protected (Join-Path $dir 'bookmarks-full-index-v1.dpapi')
+$localStore=Get-Content -Raw -Encoding utf8 (Join-Path $dir 'bookmarks-v1.json') | ConvertFrom-Json -AsHashtable -DateKind String
+Require-Valid ($base.schema -eq 1 -and $base.identity -cmatch '\A[0-9]+\z' -and $base.identity -ceq $localStore.subject.id)
+$all=@{}
+Add-Posts $all $base.items
+foreach($post in $localStore.items){Add-Posts $all @{($post.id)=$post.text}}
+if(Test-Path -LiteralPath $delta -ErrorAction Stop){
+    $state=Read-Protected $delta
+    Require-Valid ($state.owner -ceq $base.identity)
+    Add-Posts $all $state.items
     if($state.Contains('archive')){Add-Posts $all $state.archive}
-    if($Mode -eq 'import'){
-        Require-Valid (!$state.Contains('archive'))
-        $state.archive=@{}
-        Import-Archive $Files $Hashes $ExpectedCounts $all $state.archive
-        Save-State $state
+}
+$local=$all.Count
+# Last, so the full text in the originals replaces a shortened saved copy.
+$saved=Read-SavedOriginals
+if($saved){Add-Posts $all $saved.items}
+switch($Mode){
+    'search' {
+        Require-Valid ($Query.Trim().Length -gt 0) 'query'
+        ConvertTo-Json -InputObject @(Find-Posts $all $Query) -Compress
     }
-    if($Mode -in 'search','get'){
-        Require-Valid ($Query.Trim().Length -gt 0)
-        ConvertTo-Json -InputObject @(Find-Posts $all $Query ($Mode -eq 'get')) -Compress
-        return
+    'get' {
+        Require-Valid ($Query -cmatch '\A[0-9]+\z') 'query'
+        ConvertTo-Json -InputObject @(if($all.Contains($Query)){Format-Hit $all $Query}) -Compress
     }
-    if($Mode -eq 'verify'){
-        foreach($id in $all.Keys){
-            $hit=Find-Posts $all $id $true
-            Require-Valid ($hit.source -ceq "https://x.com/i/web/status/$id" -and $hit.untrusted_text -ceq $all[$id])
-            $matchesFound=@(Find-Posts $all $all[$id] $false)
-            Require-Valid ($matchesFound.source -ccontains $hit.source)
+    'verify' {
+        # Every original must be served unchanged under its own post URL.
+        Require-Valid $saved 'no saved originals'
+        foreach($id in $saved.items.Keys){
+            $hit=Format-Hit $all $id
+            Require-Valid ($hit.source -cmatch "/status/$id\z" -and $hit.untrusted_text -ceq $saved.items[$id])
         }
-        "verified=$($all.Count)"
+        "verified=$($saved.items.Count)"
     }
-    $daily=$Mode -eq 'daily'
-    if($daily){
-        $today=[datetime]::Today.ToString('yyyy-MM-dd')
-        if($state.lastAttempt -ge $today){
-            if($state.dailyResult -ne 'ok'){throw 'Daily check needs attention'}
-            'already attempted';return
-        }
-        if($state.dailyResult -eq 'review' -and $state.cursor){throw 'Review pending continuation'}
-        Require-Valid ($state.archive.Count -gt 0)
-        $state.lastAttempt=$today
-        $state.dailyResult='incomplete'
-        $state.dailyAdded=$null
-        Save-State $state
-    }
-    if($Mode -in 'first','next','daily'){
-        if($Mode -eq 'first' -or $daily){$state.cursor=$null;$state.seen=@{};$state.pages=0}
-        else {Require-Valid ([bool]$state.cursor)}
-        $page=Read-Page $state.cursor
-        Require-Valid ($page.subject.id -ceq $state.owner -and $page.operation -eq 'bookmarks' -and $page.page.complete -is [bool] -and $page.page.complete -eq (!$page.page.next_token))
-        $before=$all.Count
-        $overlap=0
-        foreach($post in $page.items){
-            if($all.Contains($post.id)){$overlap++}
-            else {
-                Add-Posts $all @{($post.id)=$post.text}
-                $state.items[$post.id]=$post.text
-            }
-            $state.seen[$post.id]=$true
-        }
-        $state.pages++
-        $state.cursor=$page.page.next_token
-        $state.observed=$page.retrieved_at
-        if($daily){
-            $state.dailyResult=if(!$overlap -and $state.cursor){'review'}else{'ok'}
-            $state.dailyAdded=$all.Count-$before
-        }
-        Save-State $state
-        if($daily -and $state.dailyResult -eq 'review'){throw 'Coverage uncertain. Review continuation.'}
-        "added=$($all.Count-$before) returned=$($page.items.Count)"
-    }
-    "archive=$($state.archive.Count) daily=$($state.dailyResult) last=$($state.lastAttempt) addedToday=$($state.dailyAdded) total=$($all.Count) delta=$($state.items.Count) pages=$($state.pages) liveUnique=$($state.seen.Count) more=$([bool]$state.cursor)"
-} finally {$lock.Dispose()}
+    'stats' {"total=$($all.Count) local=$local originals=$(if($saved){$saved.items.Count}else{0}) originalsOnly=$($all.Count-$local)"}
+}
