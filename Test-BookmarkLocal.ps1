@@ -89,6 +89,15 @@ try {
     Assert ((& $script sync -Source $drive -AllowRemoval) -ceq 'files=1 originals=2 added=0 changed=0 removed=2') 'removal needs the switch'
     Assert ((& $script get 103) -ceq '[]') 'removed post is gone'
 
+    # The scheduled entry point, started the way the task starts it.
+    $entry=Join-Path $PSScriptRoot 'Sync-BookmarkOriginals.ps1'
+    $line=Join-Path $root 'x-context/bookmark-sync-status.txt'
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $entry -Source $drive
+    Assert ($LASTEXITCODE -eq 0 -and (Get-Content $line) -cmatch ' OK files=1 originals=2 added=0 changed=0 removed=0$') 'scheduled sync records success'
+    Write-Original $bad $cases['record without text'][1]
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $entry -Source $drive
+    Assert ($LASTEXITCODE -ne 0 -and (Get-Content $line) -cmatch ' FAILED Bookmark validation failed: x-bookmarks-raw-20260115\.md record text$') 'scheduled sync records failure'
+
     Write-Fixture 'bookmark-delta-v1.dpapi' @{owner='43';items=@{'6'='別人'}}
     $message=''
     try {& $script search '別人'} catch {$message=$_.Exception.Message}

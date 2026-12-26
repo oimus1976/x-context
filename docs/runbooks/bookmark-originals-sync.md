@@ -30,6 +30,28 @@ sync. Check the folder first. If the removal is intended, add `-AllowRemoval`.
 Only the bookmarked post is read. Threads and quoted posts stay in the
 originals and cannot be searched yet.
 
+## Daily sync
+
+On the owner's PC the task `x-context-bookmark-sync` runs
+`Sync-BookmarkOriginals.ps1` every day at 23:00, or at the next chance if the PC
+was off. It needs the owner to be signed in and Drive for desktop to be running.
+It never reads X. Grok Bot's weekly run starts at about 21:00 on Sunday.
+
+The script finds PowerShell 7.5 or later on each run and writes one line to
+`%LOCALAPPDATA%\x-context\bookmark-sync-status.txt`: the time, then `OK` with
+counts or `FAILED` with the reason. Nothing else announces a failure, so look
+there first. A failed run keeps the previous copy and is tried again the next
+day.
+
+| To do | Command in Windows PowerShell |
+| --- | --- |
+| See the last result | `Get-Content "$env:LOCALAPPDATA\x-context\bookmark-sync-status.txt"` |
+| Run now | `Start-ScheduledTask x-context-bookmark-sync` |
+| Stop | `Disable-ScheduledTask x-context-bookmark-sync` |
+
+The task runs a copy in `%LOCALAPPDATA%\x-context\reference-v1`. Changing this
+repository does not change that copy.
+
 ## Local file
 
 `%LOCALAPPDATA%\x-context\data\bookmark-originals-v1.dpapi` holds the account
