@@ -40,6 +40,9 @@ without an exception.
   set aside on purpose. The two were posted on the day of Grok Bot's last run.
   Whether they were bookmarked after it or missed is not known. The next
   originals should contain them.
+- `x-context-bookmark-sync`, a new task the owner asked for, reads the originals
+  into the local copy every day at 23:00. It never reads X, so ADR-0007's block
+  on unattended collection does not cover it.
 - `x-context-bookmarks-daily` is disabled, not deleted. It ran between
   2026-12-23 and 2026-12-26 without a recorded approval. This ADR does not
   approve those runs after the fact.
@@ -53,7 +56,8 @@ without an exception.
   excerpt of at most 220 characters with its URL. Posts that Grok Bot set aside
   but older local files still hold can be found this way. This record states the
   fact. It does not approve or change the setting.
-- **Freshness.** The local copy changes only when someone runs `sync`.
+- **Failure notice.** A failed daily sync is written to a local status file.
+  Nothing alerts the owner.
 - **Cost.** Who pays for Grok Bot's X requests is not confirmed.
 - **Completeness.** Grok Bot does not guarantee complete threads.
 
@@ -76,7 +80,7 @@ without an exception.
 
 - Collection depends on an outside agent and its usage limits. It reports a
   failed run in its own app, not here.
-- A change in the originals' format stops `sync` until the reader is updated.
+- A change in the originals' format stops the sync until the reader is updated.
 
 ## Authority / security / recovery effects
 
@@ -91,7 +95,7 @@ fallback: a scheduled read still needs a new owner decision.
 ## Evidence / validation required
 
 Observed on the owner's PC on 2026-12-27: the sync, the check of every original,
-and the disabled task. Grok Bot's side is taken from its own answer in a private
+one run of the new task, and the disabled old task. Grok Bot's side is taken from its own answer in a private
 chat, not verified here.
 
 ## Supersession
