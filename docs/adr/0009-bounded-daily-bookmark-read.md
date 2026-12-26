@@ -78,8 +78,10 @@ That includes a new code version, a second page, or another data source.
 - If more than 100 bookmarks are added between successful runs, one page may
   not reach the older ones. The script reports this and stops for review when
   the page has no overlap with saved bookmarks and more pages exist.
-- The daily script exists only on the owner's PC. It is not on `main` and has
-  no PR, CI run, or independent review. This ADR does not supply them.
+- The running version, `9f33d31`, exists only on the owner's PC and has no
+  independent review. A revised version is in Draft PR #100. It is not what the
+  task runs, and merging it does not switch the task: a new code version needs
+  a new owner decision, as stated above.
 
 ## Authority / security / recovery effects
 
