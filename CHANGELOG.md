@@ -1,5 +1,11 @@
 # Changelog
 
+## ADR-0009 — bounded daily bookmark read (documentation only)
+
+- Record the owner's 2026-12-26 decision to allow one scheduled read per day of the owner's own bookmarks: one page of at most 100, at most 3 requests, worst case USD 0.51 per day at the prices recorded 2026-11-27, saved locally under DPAPI.
+- This is an exception to ADR-0007 for that task only. Other unattended collection, continuation pages, and any transfer of the data stay blocked.
+- No code or scheduled task is changed. The daily script is still local to the owner's PC and is not reviewed by this change.
+
 ## Live-run plan (preparation only)
 
 - `live-run --max-bookmarks N --max-requests N --output DIR` prints the bookmarks that would start, the reserved request count, the worst-case USD, and the output directory. It makes no X request.

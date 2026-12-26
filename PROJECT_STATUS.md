@@ -1,5 +1,17 @@
 # Project Status
 
+## Current: ADR-0009 — bounded daily bookmark read (documentation)
+
+Working branch: `docs/adr-0009-daily-bookmark-read`, based on `main`
+`b37ba98068735bd21e010f152ed4a104785074b7` (PR #98 merged). Records the owner's
+2026-12-26 decision to keep one scheduled daily read of the owner's own
+bookmarks as a limited exception to ADR-0007. Limits and what stays blocked:
+`docs/adr/0009-bounded-daily-bookmark-read.md`. Risk: authority boundary with
+`PRIVATE_DATA`, `CREDENTIALS`, and `PLATFORM_DEPENDENT`, `HIGH_IMPACT`,
+documentation only. No code or scheduled task is changed. The daily script is
+still only on the owner's PC, without a PR or review. Ready and merge are
+human-final.
+
 ## Current: Issue #80 — `--from-saved` batch
 
 Working branch: `cursor/issue-80-from-saved-7bbe`, based on `main`
