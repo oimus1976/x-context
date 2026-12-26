@@ -111,10 +111,6 @@ Still blocked after this amendment:
 
 Platform terms in the bullets above still apply to anything copied into Drive. Real post text and ids stay out of GitHub and CI.
 
-### Amendment (2026-12-26) — one bounded daily bookmark read
-
-ADR-0009 makes one exception to the first two blocked items above: the owner's scheduled task may read one page of the owner's own bookmarks per day and save it locally, within the limits in that ADR. Other unattended collection, and any transfer of that data to Drive or an AI service, are not covered.
-
 ## 7. Requirement → AC → tests (implementation subset)
 
 | AC | Test (use only synthetic fixture and fake backend unless explicitly connected) | Passing evidence |

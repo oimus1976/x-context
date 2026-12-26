@@ -1,17 +1,16 @@
 # Project Status
 
-## Current: ADR-0009 — bounded daily bookmark read (documentation)
+## Current: ADR-0009 — who collects bookmarks (documentation)
 
 Working branch: `docs/adr-0009-daily-bookmark-read`, based on `main`
 `b37ba98068735bd21e010f152ed4a104785074b7` (PR #98 merged). Records the owner's
-2026-12-26 decision to keep one scheduled daily read of the owner's own
-bookmarks as a limited exception to ADR-0007. Limits and what stays blocked:
-`docs/adr/0009-bounded-daily-bookmark-read.md`. Risk: authority boundary with
-`PRIVATE_DATA`, `CREDENTIALS`, and `PLATFORM_DEPENDENT`, `HIGH_IMPACT`,
-documentation only. No code or scheduled task is changed. The task runs local
-commit `9f33d31`. A revised script is in Draft PR #100, without an independent
-review; switching the task to it needs a new owner decision. Ready and merge
-are human-final.
+2026-12-27 decision that Grok Bot collects bookmarks and x-context reads the
+originals from Drive: `docs/adr/0009-bookmark-collection-roles.md`. The reader is
+in Draft PR #100. The scheduled daily read on the owner's PC is disabled, and
+ADR-0007 stays in force without an exception. Open: deletions and edits on X are
+not carried into saved copies. Risk: authority boundary with `PRIVATE_DATA`,
+`HIGH_IMPACT`, documentation only. Independent review of the rewritten record is
+pending. Ready and merge are human-final.
 
 ## Current: Issue #80 — `--from-saved` batch
 

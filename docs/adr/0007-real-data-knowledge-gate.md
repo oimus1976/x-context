@@ -95,7 +95,3 @@ call or a Drive write has succeeded. Those remain separate, per-run approvals.
 This ADR supersedes the "chat is not yet recorded" note in Issue #80 for the
 scope above. It does not delete SPEC-0008 §6's platform-term summary or the
 synthetic publisher's non-goals. The amendment in SPEC-0008 §6 points here.
-
-Amended in part by ADR-0009 (2026-12-26): one bounded daily read of the owner's
-own bookmarks is an exception to the first two items under "What remains
-blocked". Everything else here is unchanged.
