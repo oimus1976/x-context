@@ -109,7 +109,10 @@ function Read-Original($path) {
         for($i=$mark+1;$i -lt $own.Count -and $own[$i].StartsWith('>');$i++){$text.Add(($own[$i] -replace '\A> ?',''))}
         # A line that lost its '>' must not shorten the text. The quote ends at an empty line,
         # the next field, or the separator, never at a heading, and no quoted line follows it.
-        Require-Valid ($i -lt $own.Count -and $own[$i] -cmatch '\A(\s*|- [^\s:]+:.*|---\s*)\z') "$name record text"
+        # The link list is a field with a note in its name and no value. A quoted post may
+        # follow at once, but only with its author line, so a heading in the text still stops.
+        $nested=$i -eq $own.Count -and $i+1 -lt $body.Count -and $body[$i+1] -cmatch '\A- 投稿者: @'
+        Require-Valid ($nested -or ($i -lt $own.Count -and $own[$i] -cmatch '\A(\s*|- [^\s:]+:.*|- [^\s:（）]+（[^:（）]+）:\s*|---\s*)\z')) "$name record text"
         for(;$i -lt $own.Count;$i++){Require-Valid ($own[$i] -cnotmatch '\A\s*>') "$name record text"}
         $text=($text -join "`n").TrimEnd()
         Require-Valid ($text.Trim().Length -and !$posts.Contains($id)) "$name record text"

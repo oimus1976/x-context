@@ -94,12 +94,25 @@ try {
     }
 
     $bad='x-bookmarks-raw-20260115.md'
+    # Real originals put the link list or a quoted post right after the quote, without an empty line.
+    $links="- リンク（t.co → 展開先）:`n  - https://t.co/a1 → https://example.com/a`n  - カード: 「題名」（説明）"
+    $nested="#### 引用ポスト`n- 投稿者: @user_9（表示 9）`n- 投稿ID: 909`n- 原文:`n> 引用だけの語"
+    foreach($after in $links,"$links`n$nested",$nested){
+        Write-Original $bad (New-Original @(New-Record 1 109 "本文`n`n終わり" $after) @(109))
+        & $script sync -Source $drive -AllowRemoval | Out-Null
+        Assert ((& $script get 109 | ConvertFrom-Json).untrusted_text -ceq "本文`n`n終わり") 'a link list or a quoted post ends the text and stays out of it'
+    }
+    Remove-Item (Join-Path $drive $bad)
+    & $script sync -Source $drive -AllowRemoval | Out-Null
     $secret=New-Record 1 105 '秘密の本文'
     $broken=New-Record 1 105 "秘密の本文`n途中`n後半"
     $cases=[ordered]@{
         'quote broken by an empty line'=@('record text',(New-Original @($broken.Replace('> 途中','')) @(105)))
         'quote mark lost in the middle'=@('record text',(New-Original @($broken.Replace('> 途中','途中')) @(105)))
         'quote mark lost on the last line'=@('record text',(New-Original @($broken.Replace('> 後半','後半')) @(105)))
+        'lost quote mark on a line that only looks like a link list'=@('record text',(New-Original @($broken.Replace('> 後半','- 参考（a → b）: 後半')) @(105)))
+        'lost quote mark on a line that looks like a heading'=@('record text',(New-Original @($broken.Replace('> 後半','#### 後半')) @(105)))
+        'quoted text after a link list'=@('record text',(New-Original @($broken.Replace('> 途中','- リンク（a → b）:')) @(105)))
         'part of a set named as a whole'=@('part',(New-Original @($secret) @(105) '1/2'))
         'part with a space at the end'=@('part',(New-Original @($secret) @(105) '1/2 '))
         'part with an unreadable value'=@('part',(New-Original @($secret) @(105) '1 of 2'))
