@@ -74,6 +74,9 @@ try {
     Assert ((& $script sync -Source $drive) -ceq 'files=3 originals=4 added=2 changed=1 removed=0') 'parts and a correction'
     Assert ((& $script get 101 | ConvertFrom-Json).untrusted_text -ceq '訂正後の全文') 'correction is served'
 
+    Write-Original 'x-bookmarks-raw-20260108-part1.md' ($p1.Replace('part: 1/2',"part: 1/2 `t"))
+    Assert ((& $script sync -Source $drive) -ceq 'files=3 originals=4 added=0 changed=0 removed=0') 'spaces after a part are accepted'
+
     # The right number of files is not enough: the numbers must be 1 to the total.
     $x=New-Record 1 107 '秘密の本文'
     $y=New-Record 2 108 '秘密の本文'
@@ -81,6 +84,7 @@ try {
         'number above the total'=@{'part2'=@($x,107,'2/2');'part3'=@($y,108,'3/2')}
         'number zero'=@{'part0'=@($x,107,'0/2');'part1'=@($y,108,'1/2')}
         'same number twice'=@{'part1'=@($x,107,'1/2');'part01'=@($y,108,'01/2')}
+        'number too long to read'=@{'part12345'=@($x,107,'')}
         'different totals'=@{'part1'=@($x,107,'1/2');'part2'=@($y,108,'2/3')}
     }
     foreach($name in $sets.Keys){
@@ -97,6 +101,18 @@ try {
         'quote mark lost in the middle'=@('record text',(New-Original @($broken.Replace('> 途中','途中')) @(105)))
         'quote mark lost on the last line'=@('record text',(New-Original @($broken.Replace('> 後半','後半')) @(105)))
         'part of a set named as a whole'=@('part',(New-Original @($secret) @(105) '1/2'))
+        'part with a space at the end'=@('part',(New-Original @($secret) @(105) '1/2 '))
+        'part with an unreadable value'=@('part',(New-Original @($secret) @(105) '1 of 2'))
+        'part with a long number'=@('part',(New-Original @($secret) @(105) '00001/00002'))
+        'part without a value'=@('part',(New-Original @($secret) @(105) 'x').Replace('part: x','part:'))
+        'part with another key style'=@('part',(New-Original @($secret) @(105) 'x').Replace('part: x',' "Part" : 1/2'))
+        'two parts'=@('part',(New-Original @($secret) @(105) "1/1`npart: 1/1"))
+        'two accounts in one file'=@('account',(New-Original @($secret) @(105)).Replace('account: "@owner"',"account: `"@owner`"`naccount: `"@other`""))
+        'two origins in one file'=@('source type',(New-Original @($secret) @(105)).Replace('ai_generated: false',"ai_generated: false`nai_generated: true"))
+        'second source type'=@('source type',(New-Original @($secret) @(105)).Replace('ai_generated: false',"ai_generated: false`nsource_type: `"ai`""))
+        'second unreadable ID'=@('record fields',(New-Original @($secret.Replace('- 投稿ID: 105',"- 投稿ID: 105`n- 投稿ID: 10x")) @(105)))
+        'second unreadable URL'=@('record fields',(New-Original @($secret.Replace('- 原文:',"- URL:https://x.com/a/status/106`n- 原文:")) @(105)))
+        'second unreadable text field'=@('record fields',(New-Original @($secret.Replace('- 原文:',"- 原文: 途中`n- 原文:")) @(105)))
         'ID list mismatch'=@('ID list match',(New-Original @($secret) @(106)))
         'cut file'=@('ID list match',(New-Original @($secret) @(105)).Split('## 原本取込ID')[0])
         'URL of another post'=@('record URL',(New-Original @($secret.Replace('status/105','status/106')) @(105)))

@@ -29,6 +29,10 @@ function Find-Posts($map,$term) {
         if($key -ceq $term -or $map[$key].Normalize().Contains($needle,[StringComparison]::OrdinalIgnoreCase)){Format-Hit $map $key}
     }
 }
+# Counts a front matter item however it is written, so an unreadable one is not taken as absent.
+function Measure-Field($meta,$key) {
+    [regex]::Matches($meta,"(?im)^[ \t]*[`"']?$key[`"']?[ \t]*:").Count
+}
 # Errors name the file and the broken rule, never the post.
 function Read-Original($path) {
     $name=[IO.Path]::GetFileName($path)
@@ -37,10 +41,12 @@ function Read-Original($path) {
     Require-Valid ($lines[0] -ceq '---' -and $close -gt 0) "$name front matter"
     $meta=$lines[1..($close-1)] -join "`n"
     Require-Valid ($meta -cmatch '(?m)^source_type: "external"$' -and $meta -cmatch '(?m)^ai_generated: false$') "$name source type"
+    Require-Valid ((Measure-Field $meta 'source_type') -eq 1 -and (Measure-Field $meta 'ai_generated') -eq 1) "$name source type"
     $account=[regex]::Match($meta,'(?m)^account: "(@[A-Za-z0-9_]{1,15})"$').Groups[1].Value
-    Require-Valid $account "$name account"
-    $part=[regex]::Match($name,'-part([0-9]{1,4})\.md\z')
-    $declared=[regex]::Match($meta,'(?m)^part: ([0-9]{1,4})/([0-9]{1,4})$')
+    Require-Valid ($account -and (Measure-Field $meta 'account') -eq 1) "$name account"
+    $part=[regex]::Match($name,'-part([0-9]+)\.md\z')
+    $declared=[regex]::Match($meta,'(?m)^part: ([0-9]{1,4})/([0-9]{1,4})[ \t]*$')
+    Require-Valid ((Measure-Field $meta 'part') -eq [int]$declared.Success -and $part.Groups[1].Length -le 4) "$name part"
     $number=1
     $total=1
     if($declared.Success){
@@ -71,6 +77,10 @@ function Read-Original($path) {
         $id=@($own | Where-Object {$_ -cmatch '\A- 投稿ID: [0-9]+\s*\z'})
         $url=@($own | Where-Object {$_ -cmatch '\A- URL: '})
         $mark=@(for($i=0;$i -lt $own.Count;$i++){if($own[$i].TrimEnd() -ceq '- 原文:'){$i}})
+        # A second field that cannot be read makes the record unclear.
+        foreach($field in '- 投稿ID:','- URL:','- 原文:'){
+            Require-Valid (@($own | Where-Object {$_.StartsWith($field,[StringComparison]::Ordinal)}).Count -eq 1) "$name record fields"
+        }
         Require-Valid ($id.Count -eq 1 -and $url.Count -eq 1 -and $mark.Count -eq 1) "$name record fields"
         $id=$id[0].Substring(8).Trim()
         Require-Valid ($url[0].Trim() -cmatch "\A- URL: https://x\.com/[A-Za-z0-9_]+/status/$id\z") "$name record URL"
