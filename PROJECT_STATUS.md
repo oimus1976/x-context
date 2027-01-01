@@ -3,14 +3,15 @@
 ## Current: ADR-0009 — who collects bookmarks (documentation)
 
 Working branch: `docs/adr-0009-daily-bookmark-read`, based on `main`
-`b37ba98068735bd21e010f152ed4a104785074b7` (PR #98 merged). Records the owner's
+`62b4f99d2fe02f43c1df918a51b6a1fbaf1fe738` (PR #100 merged). Records the owner's
 2026-12-27 decision that Grok Bot collects bookmarks and x-context reads the
-originals from Drive: `docs/adr/0009-bookmark-collection-roles.md`. The reader is
-in Draft PR #100. The scheduled daily read on the owner's PC is disabled, and
+originals from Drive: `docs/adr/0009-bookmark-collection-roles.md`. The reader was
+merged in PR #100, and since 2027-01-01 the daily sync on the owner's PC runs the
+merged version. The scheduled daily read of X was disabled on 2026-12-27, and
 ADR-0007 stays in force without an exception. Open: deletions and edits on X are
 not carried into saved copies. Risk: authority boundary with `PRIVATE_DATA`,
-`HIGH_IMPACT`, documentation only. Independent review of the rewritten record is
-pending. Ready and merge are human-final.
+`HIGH_IMPACT`, documentation only. Review evidence is in PR #99.
+Ready and merge are human-final.
 
 ## Current: Issue #80 — `--from-saved` batch
 

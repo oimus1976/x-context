@@ -2,9 +2,9 @@
 
 ## ADR-0009 — who collects bookmarks (documentation only)
 
-- Record the owner's 2026-12-27 decision: Grok Bot reads bookmarks from X and writes the originals to Drive. x-context reads those originals for offline search and reads X only as a fallback with ADR-0007's per-run approval.
+- Record the owner's 2026-12-27 decision: Grok Bot reads bookmarks from X and writes the originals to Drive. x-context reads those originals for offline search and collects bookmarks from X only as a fallback with ADR-0007's per-run approval. Other X reads, such as thread capture, are not changed.
 - The unapproved daily task `x-context-bookmarks-daily` is disabled. ADR-0007 keeps its blocks, with no exception.
-- Nobody carries deletions and edits on X into the saved copies yet. The reader itself is in PR #100.
+- Nobody carries deletions and edits on X into the saved copies yet. The reader itself was merged in PR #100.
 
 ## Live-run plan (preparation only)
 
