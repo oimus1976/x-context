@@ -58,7 +58,16 @@ repository does not change that copy.
 `%LOCALAPPDATA%\x-context\data\bookmark-originals-v1.dpapi` holds the account
 name, post IDs, and text, protected with DPAPI `CurrentUser`. Each sync rebuilds
 it from the originals, so corrections carry over. It is kept until the owner
-deletes it. If it is damaged or deleted, run `sync` again.
+deletes it. If it was deleted, run `sync` again.
+
+If it is damaged, `sync` stops and keeps it. To rebuild it:
+
+1. Check that the originals folder is complete. Without a readable saved copy,
+   `sync` cannot tell that a post is missing.
+2. Rename the damaged file, for example to `bookmark-originals-v1.damaged`. Do
+   not delete it yet.
+3. Run `sync`, then `verify`, and check that the count is what you expect.
+4. Delete the renamed file when the result is right.
 
 If the account in this file and the one in `bookmarks-v1.json` differ, every
 command stops instead of mixing two accounts. This also happens after the X

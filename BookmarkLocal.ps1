@@ -95,7 +95,7 @@ function Read-Originals($folder) {
         Require-Valid ($file.Name -cmatch '\Ax-bookmarks-raw-[0-9]{8}(-part[0-9]+)?\.md\z') "$($file.Name) name"
         Read-Original $file.FullName
     })
-    Require-Valid (@($files.account | Select-Object -Unique).Count -eq 1) 'more than one account'
+    Require-Valid (@($files.account | Select-Object -Unique -CaseInsensitive).Count -eq 1) 'more than one account'
     # A part that Drive has not delivered yet must stop the sync.
     foreach($group in ($files | Group-Object {$_.set})){
         # Each number is between 1 and the total, so distinct numbers make the set complete.
@@ -142,7 +142,7 @@ if($Mode -eq 'sync'){
         Require-SameAccount $state (Read-LocalStore)
         $saved=Read-SavedOriginals
         $before=if($saved){$saved.items}else{@{}}
-        Require-Valid (!$saved -or $saved.account -ceq $state.account) 'account changed'
+        Require-Valid (!$saved -or $saved.account -ieq $state.account) 'account changed'
         $removed=@($before.Keys | Where-Object {!$state.items.Contains($_)}).Count
         Require-Valid ($AllowRemoval -or !$removed) "$removed saved posts are missing from the originals"
         $added=@($state.items.Keys | Where-Object {!$before.Contains($_)}).Count

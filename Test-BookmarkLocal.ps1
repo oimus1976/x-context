@@ -120,6 +120,20 @@ try {
     Assert ((& $script sync -Source $drive -AllowRemoval) -ceq 'files=1 originals=2 added=0 changed=0 removed=2') 'removal needs the switch'
     Assert ((& $script get 103) -ceq '[]') 'removed post is gone'
 
+    # X names ignore case, between files and against the saved copy.
+    Write-Original 'x-bookmarks-raw-20260129.md' (New-Original @(New-Record 1 109 '表記の違う原本') @(109) '' '@OWNER')
+    Assert ((& $script sync -Source $drive) -ceq 'files=2 originals=3 added=1 changed=0 removed=0') 'account case differs between files'
+    Remove-Item (Join-Path $drive 'x-bookmarks-raw-20260129.md')
+    Write-Original 'x-bookmarks-raw-20260101.md' (New-Original @($a2,$b) @(101,102) '' '@OWNER')
+    Assert ((& $script sync -Source $drive -AllowRemoval) -ceq 'files=1 originals=2 added=0 changed=0 removed=1') 'account case differs from the saved copy'
+
+    # A damaged copy stops the sync. The runbook moves it aside first.
+    [IO.File]::WriteAllBytes($saved,[byte[]](1,2,3))
+    Assert-Stops 'damaged saved file' 'Unprotect' {& $script sync -Source $drive}
+    Rename-Item $saved 'bookmark-originals-v1.damaged'
+    Assert ((& $script sync -Source $drive) -ceq 'files=1 originals=2 added=2 changed=0 removed=0') 'sync rebuilds after the damaged file is moved aside'
+    Assert ((& $script verify) -ceq 'verified=2') 'rebuilt file is served'
+
     # The scheduled entry point, started the way the task starts it.
     $entry=Join-Path $PSScriptRoot 'Sync-BookmarkOriginals.ps1'
     $line=Join-Path $root 'x-context/bookmark-sync-status.txt'
