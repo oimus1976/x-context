@@ -113,12 +113,25 @@ try {
         'second unreadable ID'=@('record fields',(New-Original @($secret.Replace('- 投稿ID: 105',"- 投稿ID: 105`n- 投稿ID: 10x")) @(105)))
         'second unreadable URL'=@('record fields',(New-Original @($secret.Replace('- 原文:',"- URL:https://x.com/a/status/106`n- 原文:")) @(105)))
         'second unreadable text field'=@('record fields',(New-Original @($secret.Replace('- 原文:',"- 原文: 途中`n- 原文:")) @(105)))
+        'part with other spaces'=@('part',(New-Original @($secret) @(105) 'x').Replace('part: x',"$([char]0x3000)part$([char]0xA0): 1/2"))
+        'second account with a space first'=@('account',(New-Original @($secret) @(105)).Replace('account: "@owner"',"account: `"@owner`"`n account : `"@other`""))
+        'ID list entry with a space first'=@('ID list',(New-Original @($secret) @(105)).Replace("`n105`n","`n105`n 106`n"))
+        'unreadable ID list entry'=@('ID list',(New-Original @($secret) @(105)).Replace("`n105`n","`n105`n10x`n"))
+        'second ID list with other spaces'=@('heading',((New-Original @($secret) @(105))+"`n ##  原本取込ID（1件）`n`n106`n"))
+        'record heading with other spaces'=@('heading',(New-Original @($secret,(New-Record 2 106 '秘密の本文').Replace('## ブックマーク 2','##  ブックマーク 2')) @(105)))
         'ID list mismatch'=@('ID list match',(New-Original @($secret) @(106)))
         'cut file'=@('ID list match',(New-Original @($secret) @(105)).Split('## 原本取込ID')[0])
         'URL of another post'=@('record URL',(New-Original @($secret.Replace('status/105','status/106')) @(105)))
         'record without text'=@('record text',(New-Original @($secret.Replace('> 秘密の本文','')) @(105)))
         'AI-written file'=@('source type',(New-Original @($secret) @(105)).Replace('ai_generated: false','ai_generated: true'))
         'another account'=@('more than one account',(New-Original @($secret) @(105) '' '@other'))
+    }
+    # Each record field, repeated with different spaces.
+    foreach($field in '投稿ID: 106','URL: https://x.com/a/status/106','原文:'){
+        foreach($lead in ' - ','-  ',"`t-`t",'-',"$([char]0x3000)- "){
+            $cases["second '$lead$field'"]=@('record fields',(New-Original @($secret.Replace('- 原文:',"$lead$field`n- 原文:")) @(105)))
+        }
+        $cases["second '$field' with a space before the colon"]=@('record fields',(New-Original @($secret.Replace('- 原文:',"- $($field -replace ':(?!//)',' :')`n- 原文:")) @(105)))
     }
     foreach($name in $cases.Keys){
         Write-Original $bad $cases[$name][1]
@@ -142,6 +155,14 @@ try {
     Remove-Item (Join-Path $drive 'x-bookmarks-raw-20260129.md')
     Write-Original 'x-bookmarks-raw-20260101.md' (New-Original @($a2,$b) @(101,102) '' '@OWNER')
     Assert ((& $script sync -Source $drive -AllowRemoval) -ceq 'files=1 originals=2 added=0 changed=0 removed=1') 'account case differs from the saved copy'
+
+    # The same strings inside quoted text are text, not items.
+    $quote="- 投稿ID: 106`n - 投稿ID: 107`n-  URL: https://x.com/a/status/106`n- 原文:`npart: 1/2`n account: `"@other`"`n ##  ブックマーク 3`n## 原本取込ID（1件）`n106`n> 引用の中の引用"
+    Write-Original 'x-bookmarks-raw-20260129.md' (New-Original @(New-Record 1 109 $quote) @(109))
+    Assert ((& $script sync -Source $drive) -ceq 'files=2 originals=3 added=1 changed=0 removed=0') 'items inside quoted text do not stop'
+    Assert ((& $script get 109 | ConvertFrom-Json).untrusted_text -ceq $quote) 'items inside quoted text are kept unchanged'
+    Remove-Item (Join-Path $drive 'x-bookmarks-raw-20260129.md')
+    & $script sync -Source $drive -AllowRemoval | Out-Null
 
     # A damaged copy stops the sync. The runbook moves it aside first.
     [IO.File]::WriteAllBytes($saved,[byte[]](1,2,3))

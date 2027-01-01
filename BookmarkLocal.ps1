@@ -29,36 +29,47 @@ function Find-Posts($map,$term) {
         if($key -ceq $term -or $map[$key].Normalize().Contains($needle,[StringComparison]::OrdinalIgnoreCase)){Format-Hit $map $key}
     }
 }
-# Counts a front matter item however it is written, so an unreadable one is not taken as absent.
-function Measure-Field($meta,$key) {
-    [regex]::Matches($meta,"(?im)^[ \t]*[`"']?$key[`"']?[ \t]*:").Count
+# The one way to tell that a line is there: ignore spaces, invisible characters and quote marks.
+# Each such line must then have its exact form, so an unreadable one is never taken as absent.
+# A quoted line still starts with '>', so post text never matches.
+function Find-Line($lines,$pattern) {
+    for($i=0;$i -lt $lines.Count;$i++){if(($lines[$i] -replace '[\s\p{Cf}"'']','') -match "\A$pattern"){$i}}
+}
+function Read-Item($lines,$label,$form,$reason) {
+    $at=@(Find-Line $lines "[-*+]*${label}[:：]")
+    Require-Valid ($at.Count -eq 1) $reason
+    $read=[regex]::Match($lines[$at[0]],$form)
+    Require-Valid $read.Success $reason
+    @{line=$at[0];value=$read.Groups[1].Value}
 }
 # Errors name the file and the broken rule, never the post.
 function Read-Original($path) {
     $name=[IO.Path]::GetFileName($path)
     $lines=[IO.File]::ReadAllText($path,[Text.UTF8Encoding]::new($false,$true)).Replace("`r`n","`n").Split("`n")
     $close=[Array]::IndexOf($lines,'---',1)
-    Require-Valid ($lines[0] -ceq '---' -and $close -gt 0) "$name front matter"
-    $meta=$lines[1..($close-1)] -join "`n"
-    Require-Valid ($meta -cmatch '(?m)^source_type: "external"$' -and $meta -cmatch '(?m)^ai_generated: false$') "$name source type"
-    Require-Valid ((Measure-Field $meta 'source_type') -eq 1 -and (Measure-Field $meta 'ai_generated') -eq 1) "$name source type"
-    $account=[regex]::Match($meta,'(?m)^account: "(@[A-Za-z0-9_]{1,15})"$').Groups[1].Value
-    Require-Valid ($account -and (Measure-Field $meta 'account') -eq 1) "$name account"
+    Require-Valid ($lines[0] -ceq '---' -and $close -gt 1) "$name front matter"
+    $meta=@($lines[1..($close-1)])
+    $null=Read-Item $meta 'source_type' '\Asource_type: "external"\z' "$name source type"
+    $null=Read-Item $meta 'ai_generated' '\Aai_generated: false\z' "$name source type"
+    $account=(Read-Item $meta 'account' '\Aaccount: "(@[A-Za-z0-9_]{1,15})"\z' "$name account").value
     $part=[regex]::Match($name,'-part([0-9]+)\.md\z')
-    $declared=[regex]::Match($meta,'(?m)^part: ([0-9]{1,4})/([0-9]{1,4})[ \t]*$')
-    Require-Valid ((Measure-Field $meta 'part') -eq [int]$declared.Success -and $part.Groups[1].Length -le 4) "$name part"
+    Require-Valid ($part.Groups[1].Length -le 4) "$name part"
     $number=1
     $total=1
-    if($declared.Success){
-        $number=[int]$declared.Groups[1].Value
-        $total=[int]$declared.Groups[2].Value
+    $split=@(Find-Line $meta '[-*+]*part[:：]').Count -gt 0
+    if($split){
+        $declared=(Read-Item $meta 'part' '\Apart: ([0-9]{1,4}/[0-9]{1,4})\s*\z' "$name part").value.Split('/')
+        $number=[int]$declared[0]
+        $total=[int]$declared[1]
     }
     # A name without a part number is a whole set.
     $named=if($part.Success){[int]$part.Groups[1].Value}else{1}
-    Require-Valid ($declared.Success -eq $part.Success -or (!$part.Success -and $total -eq 1)) "$name part"
+    Require-Valid ($split -eq $part.Success -or (!$part.Success -and $total -eq 1)) "$name part"
     Require-Valid ($number -eq $named -and $number -ge 1 -and $number -le $total) "$name part"
     # Post text is always quoted with '>', so it cannot start one of these headings.
     $heads=@(for($i=$close+1;$i -lt $lines.Count;$i++){if($lines[$i].StartsWith('## ')){$i}})
+    $read=@($heads | Where-Object {$lines[$_] -cmatch '\A## (ブックマーク [0-9]+|原本取込ID（[0-9]+件）)\s*\z'})
+    Require-Valid (@(Find-Line $lines '##(ブックマーク[0-9]+\z|原本取込ID[（(])').Count -eq $read.Count) "$name heading"
     $posts=[ordered]@{}
     $listed=$null
     for($h=0;$h -lt $heads.Count;$h++){
@@ -69,23 +80,17 @@ function Read-Original($path) {
             Require-Valid ($null -eq $listed) "$name ID list"
             $count=[int]$Matches[1]
             $listed=@($body | Where-Object {$_ -cmatch '\A[0-9]+\s*\z'} | ForEach-Object {$_.Trim()})
-            Require-Valid ($listed.Count -eq $count) "$name ID list count"
+            Require-Valid ($listed.Count -eq $count -and @(Find-Line $body '[-*+]*[0-9][0-9A-Za-z]*\z').Count -eq $count) "$name ID list count"
         }
         if($title -cnotmatch '\A## ブックマーク [0-9]+\s*\z'){continue}
         # Threads and quoted posts start at '####'. Only the bookmarked post is kept.
         $own=@(foreach($line in $body){if($line.StartsWith('####')){break};$line})
-        $id=@($own | Where-Object {$_ -cmatch '\A- 投稿ID: [0-9]+\s*\z'})
-        $url=@($own | Where-Object {$_ -cmatch '\A- URL: '})
-        $mark=@(for($i=0;$i -lt $own.Count;$i++){if($own[$i].TrimEnd() -ceq '- 原文:'){$i}})
-        # A second field that cannot be read makes the record unclear.
-        foreach($field in '- 投稿ID:','- URL:','- 原文:'){
-            Require-Valid (@($own | Where-Object {$_.StartsWith($field,[StringComparison]::Ordinal)}).Count -eq 1) "$name record fields"
-        }
-        Require-Valid ($id.Count -eq 1 -and $url.Count -eq 1 -and $mark.Count -eq 1) "$name record fields"
-        $id=$id[0].Substring(8).Trim()
-        Require-Valid ($url[0].Trim() -cmatch "\A- URL: https://x\.com/[A-Za-z0-9_]+/status/$id\z") "$name record URL"
+        $id=(Read-Item $own '投稿ID' '\A- 投稿ID: ([0-9]+)\s*\z' "$name record fields").value
+        $url=(Read-Item $own 'URL' '\A- URL: (.*)\z' "$name record fields").value.Trim()
+        $mark=(Read-Item $own '原文' '\A- 原文:\s*\z' "$name record fields").line
+        Require-Valid ($url -cmatch "\Ahttps://x\.com/[A-Za-z0-9_]+/status/$id\z") "$name record URL"
         $text=[Collections.Generic.List[string]]::new()
-        for($i=$mark[0]+1;$i -lt $own.Count -and $own[$i].StartsWith('>');$i++){$text.Add(($own[$i] -replace '\A> ?',''))}
+        for($i=$mark+1;$i -lt $own.Count -and $own[$i].StartsWith('>');$i++){$text.Add(($own[$i] -replace '\A> ?',''))}
         # A line that lost its '>' must not shorten the text. The quote ends at an empty line,
         # the next field, or the separator, and no quoted line follows it.
         Require-Valid ($i -ge $own.Count -or $own[$i] -cmatch '\A(\s*|- .*|---\s*)\z') "$name record text"
