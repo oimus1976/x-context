@@ -35,8 +35,12 @@ function Find-Posts($map,$term) {
 function Find-Line($lines,$pattern) {
     for($i=0;$i -lt $lines.Count;$i++){if(($lines[$i] -replace '[\s\p{Cf}"'']','') -match "\A$pattern"){$i}}
 }
+function Find-Item($lines,$label) {
+    # A longer name or a note in brackets is another item.
+    Find-Line $lines "[-*+]*$label(?![\p{L}_(（])"
+}
 function Read-Item($lines,$label,$form,$reason) {
-    $at=@(Find-Line $lines "[-*+]*${label}[:：]")
+    $at=@(Find-Item $lines $label)
     Require-Valid ($at.Count -eq 1) $reason
     $read=[regex]::Match($lines[$at[0]],$form)
     Require-Valid $read.Success $reason
@@ -56,7 +60,7 @@ function Read-Original($path) {
     Require-Valid ($part.Groups[1].Length -le 4) "$name part"
     $number=1
     $total=1
-    $split=@(Find-Line $meta '[-*+]*part[:：]').Count -gt 0
+    $split=@(Find-Item $meta 'part').Count -gt 0
     if($split){
         $declared=(Read-Item $meta 'part' '\Apart: ([0-9]{1,4}/[0-9]{1,4})\s*\z' "$name part").value.Split('/')
         $number=[int]$declared[0]
@@ -69,7 +73,7 @@ function Read-Original($path) {
     # Post text is always quoted with '>', so it cannot start one of these headings.
     $heads=@(for($i=$close+1;$i -lt $lines.Count;$i++){if($lines[$i].StartsWith('## ')){$i}})
     $read=@($heads | Where-Object {$lines[$_] -cmatch '\A## (ブックマーク [0-9]+|原本取込ID（[0-9]+件）)\s*\z'})
-    Require-Valid (@(Find-Line $lines '##(ブックマーク[0-9]+\z|原本取込ID[（(])').Count -eq $read.Count) "$name heading"
+    Require-Valid (@(Find-Line $lines '##(ブックマーク[0-9]|原本取込ID[（(])').Count -eq $read.Count) "$name heading"
     $posts=[ordered]@{}
     $listed=$null
     for($h=0;$h -lt $heads.Count;$h++){
@@ -79,10 +83,22 @@ function Read-Original($path) {
         if($title -cmatch '\A## 原本取込ID（([0-9]+)件）\s*\z'){
             Require-Valid ($null -eq $listed) "$name ID list"
             $count=[int]$Matches[1]
-            $listed=@($body | Where-Object {$_ -cmatch '\A[0-9]+\s*\z'} | ForEach-Object {$_.Trim()})
-            Require-Valid ($listed.Count -eq $count -and @(Find-Line $body '[-*+]*[0-9][0-9A-Za-z]*\z').Count -eq $count) "$name ID list count"
+            # Every line in the code block is an ID. Outside it, a line that starts with a number is one too.
+            $inside=$false
+            $listed=@(foreach($line in $body){
+                if($line.StartsWith('```')){$inside=!$inside;continue}
+                if(($inside -and $line.Trim()) -or @(Find-Line @($line) '[-*+]*[0-9]').Count){
+                    Require-Valid ($line -cmatch '\A[0-9]+\s*\z') "$name ID list entry"
+                    $line.Trim()
+                }
+            })
+            Require-Valid (!$inside -and $listed.Count -eq $count) "$name ID list count"
         }
-        if($title -cnotmatch '\A## ブックマーク [0-9]+\s*\z'){continue}
+        if($title -cnotmatch '\A## ブックマーク [0-9]+\s*\z'){
+            # Only records quote text. A quoted line here was cut off from its record.
+            Require-Valid (!($body -cmatch '\A\s*>').Count) "$name quoted text outside a record"
+            continue
+        }
         # Threads and quoted posts start at '####'. Only the bookmarked post is kept.
         $own=@(foreach($line in $body){if($line.StartsWith('####')){break};$line})
         $id=(Read-Item $own '投稿ID' '\A- 投稿ID: ([0-9]+)\s*\z' "$name record fields").value
@@ -92,8 +108,8 @@ function Read-Original($path) {
         $text=[Collections.Generic.List[string]]::new()
         for($i=$mark+1;$i -lt $own.Count -and $own[$i].StartsWith('>');$i++){$text.Add(($own[$i] -replace '\A> ?',''))}
         # A line that lost its '>' must not shorten the text. The quote ends at an empty line,
-        # the next field, or the separator, and no quoted line follows it.
-        Require-Valid ($i -ge $own.Count -or $own[$i] -cmatch '\A(\s*|- .*|---\s*)\z') "$name record text"
+        # the next field, or the separator, never at a heading, and no quoted line follows it.
+        Require-Valid ($i -lt $own.Count -and $own[$i] -cmatch '\A(\s*|- [^\s:]+:.*|---\s*)\z') "$name record text"
         for(;$i -lt $own.Count;$i++){Require-Valid ($own[$i] -cnotmatch '\A\s*>') "$name record text"}
         $text=($text -join "`n").TrimEnd()
         Require-Valid ($text.Trim().Length -and !$posts.Contains($id)) "$name record text"

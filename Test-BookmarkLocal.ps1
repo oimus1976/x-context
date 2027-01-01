@@ -119,6 +119,7 @@ try {
         'unreadable ID list entry'=@('ID list',(New-Original @($secret) @(105)).Replace("`n105`n","`n105`n10x`n"))
         'second ID list with other spaces'=@('heading',((New-Original @($secret) @(105))+"`n ##  原本取込ID（1件）`n`n106`n"))
         'record heading with other spaces'=@('heading',(New-Original @($secret,(New-Record 2 106 '秘密の本文').Replace('## ブックマーク 2','##  ブックマーク 2')) @(105)))
+        'part without a colon'=@('part',(New-Original @($secret) @(105) 'x').Replace('part: x','part 1/2'))
         'ID list mismatch'=@('ID list match',(New-Original @($secret) @(106)))
         'cut file'=@('ID list match',(New-Original @($secret) @(105)).Split('## 原本取込ID')[0])
         'URL of another post'=@('record URL',(New-Original @($secret.Replace('status/105','status/106')) @(105)))
@@ -132,6 +133,18 @@ try {
             $cases["second '$lead$field'"]=@('record fields',(New-Original @($secret.Replace('- 原文:',"$lead$field`n- 原文:")) @(105)))
         }
         $cases["second '$field' with a space before the colon"]=@('record fields',(New-Original @($secret.Replace('- 原文:',"- $($field -replace ':(?!//)',' :')`n- 原文:")) @(105)))
+    }
+    $cases['second ID without a colon']=@('record fields',(New-Original @($secret.Replace('- 原文:',"- 投稿ID 106`n- 原文:")) @(105)))
+    # Anything in the ID list block that is not an ID.
+    foreach($entry in '106,','x106','#106','１０６','- 106','106 107','ID: 106','?'){
+        $cases["ID list entry '$entry'"]=@('ID list',(New-Original @($secret) @(105)).Replace("`n105`n","`n105`n$entry`n"))
+    }
+    # A line of the text that lost its '>' and now looks like structure, in the middle and at the end.
+    foreach($lost in '## ブックマーク 2x','## ブックマーク','## 見出し','## 連投ID','#### 見出し','#### 連投（1件）','### 見出し','- 箇条書き'){
+        $cases["lost quote mark before '$lost'"]=@('validation failed',(New-Original @($broken.Replace('> 途中',$lost)) @(105)))
+        $cases["lost quote mark before a last '$lost'"]=@('validation failed',(New-Original @($broken.Replace('> 後半',$lost)) @(105)))
+        # After an empty line '####' is how a thread starts.
+        if(!$lost.StartsWith('####')){$cases["lost quote mark after an empty line before '$lost'"]=@('validation failed',(New-Original @($broken.Replace('> 途中',"`n$lost")) @(105)))}
     }
     foreach($name in $cases.Keys){
         Write-Original $bad $cases[$name][1]

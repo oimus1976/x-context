@@ -19,13 +19,15 @@ PowerShell 7.5 or later is required. Windows PowerShell 5.1 does not work.
   every file names the same account. That account is also the `username` in
   `bookmarks-v1.json`. If that file has no `username`, sync stops.
 - Each `## ブックマーク N` record has one post ID, a URL with that ID, and quoted
-  text without a break. The IDs equal the file's own `## 原本取込ID（N件）` list, in order.
+  text without a break. An empty line, the next field, or `---` ends the text. The IDs equal the file's own `## 原本取込ID（N件）` list, in order.
 - A split set has every part from 1 to the total it declares, each once. A
   `part` item must read `part: N/M`. Spaces after it are ignored.
 - No front matter item above, and no ID, URL, or text field of a record, appears
   twice. Spaces do not hide an item: one that is there but not in its exact form
-  stops the sync, and so does such a record heading or ID list entry. Quoted post
-  text is never read as an item.
+  stops the sync, and so does such a record heading. Quoted post text is never
+  read as an item.
+- The code block in the ID list holds only IDs, and sections other than records
+  hold no quoted text.
 
 Anything else stops the sync and keeps the previous copy. The error names the
 file and the rule, not the post.
