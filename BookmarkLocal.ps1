@@ -39,13 +39,18 @@ function Read-Original($path) {
     Require-Valid ($meta -cmatch '(?m)^source_type: "external"$' -and $meta -cmatch '(?m)^ai_generated: false$') "$name source type"
     $account=[regex]::Match($meta,'(?m)^account: "(@[A-Za-z0-9_]{1,15})"$').Groups[1].Value
     Require-Valid $account "$name account"
-    $part=[regex]::Match($name,'-part([0-9]+)\.md\z').Groups[1].Value
-    $total=''
-    if($part){
-        $declared=[regex]::Match($meta,'(?m)^part: ([0-9]+)/([0-9]+)$')
-        Require-Valid ($declared.Success -and $declared.Groups[1].Value -ceq $part) "$name part"
-        $total=$declared.Groups[2].Value
+    $part=[regex]::Match($name,'-part([0-9]{1,4})\.md\z')
+    $declared=[regex]::Match($meta,'(?m)^part: ([0-9]{1,4})/([0-9]{1,4})$')
+    $number=1
+    $total=1
+    if($declared.Success){
+        $number=[int]$declared.Groups[1].Value
+        $total=[int]$declared.Groups[2].Value
     }
+    # A name without a part number is a whole set.
+    $named=if($part.Success){[int]$part.Groups[1].Value}else{1}
+    Require-Valid ($declared.Success -eq $part.Success -or (!$part.Success -and $total -eq 1)) "$name part"
+    Require-Valid ($number -eq $named -and $number -ge 1 -and $number -le $total) "$name part"
     # Post text is always quoted with '>', so it cannot start one of these headings.
     $heads=@(for($i=$close+1;$i -lt $lines.Count;$i++){if($lines[$i].StartsWith('## ')){$i}})
     $posts=[ordered]@{}
@@ -71,12 +76,16 @@ function Read-Original($path) {
         Require-Valid ($url[0].Trim() -cmatch "\A- URL: https://x\.com/[A-Za-z0-9_]+/status/$id\z") "$name record URL"
         $text=[Collections.Generic.List[string]]::new()
         for($i=$mark[0]+1;$i -lt $own.Count -and $own[$i].StartsWith('>');$i++){$text.Add(($own[$i] -replace '\A> ?',''))}
+        # A line that lost its '>' must not shorten the text. The quote ends at an empty line,
+        # the next field, or the separator, and no quoted line follows it.
+        Require-Valid ($i -ge $own.Count -or $own[$i] -cmatch '\A(\s*|- .*|---\s*)\z') "$name record text"
+        for(;$i -lt $own.Count;$i++){Require-Valid ($own[$i] -cnotmatch '\A\s*>') "$name record text"}
         $text=($text -join "`n").TrimEnd()
         Require-Valid ($text.Trim().Length -and !$posts.Contains($id)) "$name record text"
         $posts[$id]=$text
     }
     Require-Valid ($posts.Count -and $null -ne $listed -and ($listed -join ',') -ceq (@($posts.Keys) -join ',')) "$name ID list match"
-    @{account=$account;set=($name -replace '(-part[0-9]+)?\.md\z','');total=$total;posts=$posts}
+    @{account=$account;set=($name -replace '(-part[0-9]+)?\.md\z','');number=$number;total=$total;posts=$posts}
 }
 function Read-Originals($folder) {
     Require-Valid ($folder -and (Test-Path -LiteralPath $folder -PathType Container)) 'source folder'
@@ -89,9 +98,10 @@ function Read-Originals($folder) {
     Require-Valid (@($files.account | Select-Object -Unique).Count -eq 1) 'more than one account'
     # A part that Drive has not delivered yet must stop the sync.
     foreach($group in ($files | Group-Object {$_.set})){
+        # Each number is between 1 and the total, so distinct numbers make the set complete.
         $totals=@($group.Group.total | Select-Object -Unique)
-        $expected=if($totals[0]){[int]$totals[0]}else{1}
-        Require-Valid ($totals.Count -eq 1 -and $group.Count -eq $expected) "$($group.Name) parts"
+        $numbers=@($group.Group.number | Select-Object -Unique)
+        Require-Valid ($totals.Count -eq 1 -and $group.Count -eq $totals[0] -and $numbers.Count -eq $totals[0]) "$($group.Name) parts"
     }
     $posts=@{}
     foreach($file in $files){foreach($id in $file.posts.Keys){$posts[$id]=$file.posts[$id]}}
@@ -116,10 +126,20 @@ function Read-SavedOriginals {
     Require-Valid ($saved.schema -eq 1 -and $saved.account -is [string] -and $saved.items -is [Collections.IDictionary] -and $saved.items.Count)
     $saved
 }
+function Read-LocalStore {
+    Get-Content -Raw -Encoding utf8 (Join-Path $dir 'bookmarks-v1.json') | ConvertFrom-Json -AsHashtable -DateKind String
+}
+# The originals name the account, the local store has its name and ID. X names ignore case.
+# A local store without a name cannot be matched, so it stops too.
+function Require-SameAccount($state,$store) {
+    $name=$store.subject.username
+    Require-Valid ($name -is [string] -and $name -and $state.account -ieq "@$name") 'account differs from the local store'
+}
 if($Mode -eq 'sync'){
     $lock=[IO.File]::Open("$originals.lock",'OpenOrCreate','ReadWrite','None')
     try {
         $state=Read-Originals $Source
+        Require-SameAccount $state (Read-LocalStore)
         $saved=Read-SavedOriginals
         $before=if($saved){$saved.items}else{@{}}
         Require-Valid (!$saved -or $saved.account -ceq $state.account) 'account changed'
@@ -133,7 +153,7 @@ if($Mode -eq 'sync'){
     return
 }
 $base=Read-Protected (Join-Path $dir 'bookmarks-full-index-v1.dpapi')
-$localStore=Get-Content -Raw -Encoding utf8 (Join-Path $dir 'bookmarks-v1.json') | ConvertFrom-Json -AsHashtable -DateKind String
+$localStore=Read-LocalStore
 Require-Valid ($base.schema -eq 1 -and $base.identity -cmatch '\A[0-9]+\z' -and $base.identity -ceq $localStore.subject.id)
 $all=@{}
 Add-Posts $all $base.items
@@ -147,7 +167,10 @@ if(Test-Path -LiteralPath $delta -ErrorAction Stop){
 $local=$all.Count
 # Last, so the full text in the originals replaces a shortened saved copy.
 $saved=Read-SavedOriginals
-if($saved){Add-Posts $all $saved.items}
+if($saved){
+    Require-SameAccount $saved $localStore
+    Add-Posts $all $saved.items
+}
 switch($Mode){
     'search' {
         Require-Valid ($Query.Trim().Length -gt 0) 'query'

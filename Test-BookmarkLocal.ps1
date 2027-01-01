@@ -35,10 +35,21 @@ try {
     }
     function Write-Original($name,$text){[IO.File]::WriteAllText((Join-Path $drive $name),$text)}
     Write-Fixture 'bookmarks-full-index-v1.dpapi' @{schema=1;identity='42';items=@{'1'='索引の投稿';'101'='短い版'}}
-    '{"subject":{"id":"42"},"items":[{"id":"2","text":"手元の投稿"},{"id":"3","text":""}]}' | Set-Content (Join-Path $dir 'bookmarks-v1.json')
+    function Write-LocalStore($subject){
+        "{`"subject`":$subject,`"items`":[{`"id`":`"2`",`"text`":`"手元の投稿`"},{`"id`":`"3`",`"text`":`"`"}]}" | Set-Content (Join-Path $dir 'bookmarks-v1.json')
+    }
+    Write-LocalStore '{"id":"42","username":"Owner"}'
     Write-Fixture 'bookmark-delta-v1.dpapi' @{owner='42';items=@{'4'='差分の投稿'};archive=@{'5'='以前の原本'}}
 
     Assert ((& $script stats) -ceq 'total=5 local=5 originals=0 originalsOnly=0') 'works before the first sync, skips a post without text'
+
+    # The account must match the local store even when there is no earlier sync.
+    Write-Original 'x-bookmarks-raw-20260101.md' (New-Original @(New-Record 1 101 '秘密の本文') @(101) '' '@other')
+    Assert-Stops 'first sync of another account' 'account differs from the local store' {& $script sync -Source $drive}
+    Write-Original 'x-bookmarks-raw-20260101.md' (New-Original @(New-Record 1 101 '秘密の本文') @(101))
+    Write-LocalStore '{"id":"42"}'
+    Assert-Stops 'local store without an account name' 'account differs from the local store' {& $script sync -Source $drive}
+    Write-LocalStore '{"id":"42","username":"Owner"}'
 
     $thread="`n#### 連投（投稿者本人の自己返信、時系列、1件）`n`n##### 連投 1`n- 投稿ID: 901`n- 投稿日時: 2026-01-01 00:01:00`n- URL: https://x.com/user_1/status/901`n- 原文:`n> 連投だけの語`n"
     $a=New-Record 1 101 "長い版の全文`n`n## ブックマーク 9`n- 投稿ID: 999`n終わり" $thread
@@ -63,9 +74,29 @@ try {
     Assert ((& $script sync -Source $drive) -ceq 'files=3 originals=4 added=2 changed=1 removed=0') 'parts and a correction'
     Assert ((& $script get 101 | ConvertFrom-Json).untrusted_text -ceq '訂正後の全文') 'correction is served'
 
+    # The right number of files is not enough: the numbers must be 1 to the total.
+    $x=New-Record 1 107 '秘密の本文'
+    $y=New-Record 2 108 '秘密の本文'
+    $sets=[ordered]@{
+        'number above the total'=@{'part2'=@($x,107,'2/2');'part3'=@($y,108,'3/2')}
+        'number zero'=@{'part0'=@($x,107,'0/2');'part1'=@($y,108,'1/2')}
+        'same number twice'=@{'part1'=@($x,107,'1/2');'part01'=@($y,108,'01/2')}
+        'different totals'=@{'part1'=@($x,107,'1/2');'part2'=@($y,108,'2/3')}
+    }
+    foreach($name in $sets.Keys){
+        foreach($part in $sets[$name].Keys){$v=$sets[$name][$part];Write-Original "x-bookmarks-raw-20260122-$part.md" (New-Original @($v[0]) @($v[1]) $v[2])}
+        Assert-Stops $name 'part' {& $script sync -Source $drive}
+        Remove-Item (Join-Path $drive 'x-bookmarks-raw-20260122-part*.md')
+    }
+
     $bad='x-bookmarks-raw-20260115.md'
     $secret=New-Record 1 105 '秘密の本文'
+    $broken=New-Record 1 105 "秘密の本文`n途中`n後半"
     $cases=[ordered]@{
+        'quote broken by an empty line'=@('record text',(New-Original @($broken.Replace('> 途中','')) @(105)))
+        'quote mark lost in the middle'=@('record text',(New-Original @($broken.Replace('> 途中','途中')) @(105)))
+        'quote mark lost on the last line'=@('record text',(New-Original @($broken.Replace('> 後半','後半')) @(105)))
+        'part of a set named as a whole'=@('part',(New-Original @($secret) @(105) '1/2'))
         'ID list mismatch'=@('ID list match',(New-Original @($secret) @(106)))
         'cut file'=@('ID list match',(New-Original @($secret) @(105)).Split('## 原本取込ID')[0])
         'URL of another post'=@('record URL',(New-Original @($secret.Replace('status/105','status/106')) @(105)))
@@ -97,6 +128,13 @@ try {
     Write-Original $bad $cases['record without text'][1]
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File $entry -Source $drive
     Assert ($LASTEXITCODE -ne 0 -and (Get-Content $line) -cmatch ' FAILED Bookmark validation failed: x-bookmarks-raw-20260115\.md record text$') 'scheduled sync records failure'
+
+    # Saved originals must not mix with a local store that now belongs to another account.
+    Write-LocalStore '{"id":"42","username":"other"}'
+    foreach($mode in 'stats','search','get','verify'){
+        Assert-Stops "$mode over another account" 'account differs from the local store' {& $script $mode 101}
+    }
+    Write-LocalStore '{"id":"42","username":"Owner"}'
 
     Write-Fixture 'bookmark-delta-v1.dpapi' @{owner='43';items=@{'6'='別人'}}
     $message=''

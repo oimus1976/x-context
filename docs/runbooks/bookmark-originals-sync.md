@@ -16,10 +16,11 @@ PowerShell 7.5 or later is required. Windows PowerShell 5.1 does not work.
 ## What sync accepts
 
 - The front matter says `source_type: "external"` and `ai_generated: false`, and
-  every file names the same account.
+  every file names the same account. That account is also the `username` in
+  `bookmarks-v1.json`. If that file has no `username`, sync stops.
 - Each `## ブックマーク N` record has one post ID, a URL with that ID, and quoted
-  text. The IDs equal the file's own `## 原本取込ID（N件）` list, in order.
-- A split set has every part it declares.
+  text without a break. The IDs equal the file's own `## 原本取込ID（N件）` list, in order.
+- A split set has every part from 1 to the total it declares, each once.
 
 Anything else stops the sync and keeps the previous copy. The error names the
 file and the rule, not the post.
@@ -58,6 +59,10 @@ repository does not change that copy.
 name, post IDs, and text, protected with DPAPI `CurrentUser`. Each sync rebuilds
 it from the originals, so corrections carry over. It is kept until the owner
 deletes it. If it is damaged or deleted, run `sync` again.
+
+If the account in this file and the one in `bookmarks-v1.json` differ, every
+command stops instead of mixing two accounts. This also happens after the X
+account is renamed. Check which one is right before you delete anything.
 
 Older local files (`bookmarks-full-index-v1.dpapi`, `bookmarks-v1.json`,
 `bookmark-delta-v1.dpapi`) are read and never changed. A post deleted from X
